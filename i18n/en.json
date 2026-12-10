@@ -1,0 +1,10 @@
+{
+  "title": "Scroll Overview",
+  "workspace": "Workspace %1",
+  "empty": "This workspace is empty",
+  "noWorkspaces": "No regular workspaces on this display",
+  "loading": "Reading workspaces…",
+  "unavailable": "Could not read Hyprland windows",
+  "untitled": "Untitled window",
+  "controls": "← ↑ ↓ → Navigate   ·   Super+A/D Columns   ·   Super+0–9 Workspaces   ·   Enter Open   ·   Esc Close"
+}

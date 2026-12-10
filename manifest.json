@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "tugeru.scroll-overview",
+  "name": "Scroll Overview",
+  "version": "0.1.0",
+  "author": "Tugeru",
+  "description": "Zoom out into a keyboard-first overview of Hyprland scrolling workspaces.",
+  "license": "MIT",
+  "kinds": ["overlay"],
+  "entryPoints": { "overlay": "Overview.qml" }
+}

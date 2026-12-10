@@ -66,7 +66,10 @@ Rectangle {
         color: root.menuColors.text
         font.family: root.fonts.menuFamily
         font.pixelSize: root.fonts.body
-        TapHandler { onTapped: root.chosen(0, 0) }
+        MouseArea {
+            anchors.fill: parent
+            onClicked: root.chosen(0, 0)
+        }
     }
 
     Flickable {
@@ -176,7 +179,10 @@ Rectangle {
                             }
 
                             HoverHandler { id: hover }
-                            TapHandler { onTapped: root.chosen(windowColumn.columnIndex, tile.index) }
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: root.chosen(windowColumn.columnIndex, tile.index)
+                            }
                         }
                     }
                 }

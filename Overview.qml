@@ -220,7 +220,10 @@ Item {
         Rectangle {
             anchors.fill: parent
             color: Commons.Util.alpha(root.menuColors.background, 0.94)
-            TapHandler { onTapped: root.dismiss() }
+            MouseArea {
+                anchors.fill: parent
+                onClicked: root.dismiss()
+            }
         }
 
         Item {

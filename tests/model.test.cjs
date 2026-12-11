@@ -69,7 +69,8 @@ test("uses a solid backdrop only for Opaque and requests blur only for Glassy", 
     assert.equal(opaque.backdropAlpha, 1);
     assert.equal(opaque.workspaceAlpha, 1);
     assert.ok(transparent.backdropAlpha < 1 && transparent.workspaceAlpha < 1);
-    assert.ok(glassy.backdropAlpha < transparent.backdropAlpha);
+    assert.ok(glassy.backdropAlpha < 0.5);
+    assert.ok(glassy.workspaceAlpha < transparent.workspaceAlpha);
     assert.deepEqual([opaque.blur, transparent.blur, glassy.blur], [false, false, true]);
     assert.deepEqual(appearanceForWindowOpacity(""), transparent);
     assert.deepEqual(appearanceForWindowOpacity("unknown"), transparent);

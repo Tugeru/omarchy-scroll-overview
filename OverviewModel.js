@@ -72,7 +72,7 @@ function appearanceForWindowOpacity(output) {
     case "opaque":
         return { backdropAlpha: 1, workspaceAlpha: 1, blur: false };
     case "glassy":
-        return { backdropAlpha: 0.75, workspaceAlpha: 0.22, blur: true };
+        return { backdropAlpha: 0.35, workspaceAlpha: 0.14, blur: true };
     default:
         return { backdropAlpha: 0.86, workspaceAlpha: 0.22, blur: false };
     }

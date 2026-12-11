@@ -1,8 +1,10 @@
 # Scroll Overview
 
-A keyboard-first overview for Omarchy’s Hyprland **scrolling** layout. Zoom out on the focused monitor to see a row for each workspace and move through its columns, including windows beyond the desktop viewport.
+A keyboard-first overview for Omarchy’s Hyprland **scrolling** layout. Zoom out to see your workspaces and jump directly to a window, including windows beyond the desktop viewport.
 
-![Scroll Overview showing three workspaces with terminal previews and an offscreen window tile](preview.png)
+I built Scroll Overview because I wanted Niri’s zoomed-out workspace view for my Omarchy setup and couldn’t find it among the built-in tools. [Niri Overview](https://niri-wm.github.io/niri/Overview.html)
+
+![Scroll Overview showing the open apps across my Omarchy workspaces](preview.png)
 
 ## Install
 
@@ -12,13 +14,17 @@ Requires Omarchy 4.6+, Quickshell 0.3.2+, and Hyprland with Lua configuration. T
 omarchy plugin add https://github.com/Tugeru/omarchy-scroll-overview.git --enable
 ```
 
-Choose a free hotkey in `~/.config/hypr/bindings.lua`. The following example uses Super+F9. Keep `dont_inhibit` so the same hotkey can close the overview while it has keyboard focus.
+### Set the shortcut
+
+Add this line to `~/.config/hypr/bindings.lua`. **Super+Tab** is the recommended shortcut. Omarchy normally uses it for **Next workspace**, so this line replaces that binding.
 
 ```lua
-o.bind("SUPER + F9", "Scroll Overview", { panel = "tugeru.scroll-overview" }, { dont_inhibit = true })
+o.rebind("SUPER + TAB", "Scroll Overview", { panel = "tugeru.scroll-overview" }, { dont_inhibit = true })
 ```
 
-Run `hyprctl reload` and `hyprctl configerrors` after saving. You can also toggle the overview from a terminal with `omarchy-shell shell toggle tugeru.scroll-overview`.
+Run `hyprctl reload` and `hyprctl configerrors` after saving. Press **Super+Tab** to open or close the overview. If you prefer to keep **Next workspace** on Super+Tab, use `o.bind` with a free shortcut. Keep `dont_inhibit = true` so the shortcut can also close the overview.
+
+You can toggle the overview from a terminal with `omarchy-shell shell toggle tugeru.scroll-overview`.
 
 ## Controls
 
@@ -43,4 +49,4 @@ node --test tests/model.test.cjs
 
 ## Remove
 
-Delete the binding you added, then run `omarchy plugin remove tugeru.scroll-overview` and `hyprctl reload`.
+Delete the line you added, then run `omarchy plugin remove tugeru.scroll-overview` and `hyprctl reload`. Removing the `o.rebind` line restores Omarchy’s default Super+Tab action.

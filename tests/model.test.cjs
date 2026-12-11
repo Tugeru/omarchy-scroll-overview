@@ -5,8 +5,8 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const code = readFileSync(path.join(__dirname, "../OverviewModel.js"), "utf8");
-const { addressKey, workspaceRows, selectionFor, workspaceForDigit } = vm.runInNewContext(
-    code + "\n({ addressKey, workspaceRows, selectionFor, workspaceForDigit })"
+const { addressKey, workspaceRows, selectionFor, workspaceForDigit, appearanceForWindowOpacity } = vm.runInNewContext(
+    code + "\n({ addressKey, workspaceRows, selectionFor, workspaceForDigit, appearanceForWindowOpacity })"
 );
 
 function window(address, workspace, x, y, overrides) {
@@ -60,4 +60,17 @@ test("normalizes valid window addresses and keeps Omarchy’s workspace 10 key",
     assert.equal(addressKey('0x12" }'), "");
     assert.equal(workspaceForDigit(0), 10);
     assert.equal(workspaceForDigit(7), 7);
+});
+
+test("uses a solid backdrop only for Opaque and requests blur only for Glassy", () => {
+    const opaque = appearanceForWindowOpacity("opaque\n");
+    const transparent = appearanceForWindowOpacity("transparent\n");
+    const glassy = appearanceForWindowOpacity("glassy\n");
+    assert.equal(opaque.backdropAlpha, 1);
+    assert.equal(opaque.workspaceAlpha, 1);
+    assert.ok(transparent.backdropAlpha < 1 && transparent.workspaceAlpha < 1);
+    assert.ok(glassy.backdropAlpha < transparent.backdropAlpha);
+    assert.deepEqual([opaque.blur, transparent.blur, glassy.blur], [false, false, true]);
+    assert.deepEqual(appearanceForWindowOpacity(""), transparent);
+    assert.deepEqual(appearanceForWindowOpacity("unknown"), transparent);
 });

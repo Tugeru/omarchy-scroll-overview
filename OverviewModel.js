@@ -66,3 +66,14 @@ function selectionFor(row, address) {
 function workspaceForDigit(digit) {
     return digit === 0 ? 10 : digit;
 }
+
+function appearanceForWindowOpacity(output) {
+    switch (output.trim()) {
+    case "opaque":
+        return { backdropAlpha: 1, workspaceAlpha: 1, blur: false };
+    case "glassy":
+        return { backdropAlpha: 0.75, workspaceAlpha: 0.22, blur: true };
+    default:
+        return { backdropAlpha: 0.86, workspaceAlpha: 0.22, blur: false };
+    }
+}

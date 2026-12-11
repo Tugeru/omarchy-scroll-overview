@@ -31,6 +31,8 @@ Item {
     property bool readFailed: false
     property bool previews: true
     property string pendingFocus: ""
+    property bool opacityReady: false
+    property var opacityStyle: Model.appearanceForWindowOpacity("")
 
     Commons.Translations {
         id: strings
@@ -60,12 +62,15 @@ Item {
         root.rows = [];
         root.readFailed = false;
         root.loading = true;
+        root.opacityReady = false;
         root.opened = true;
+        opacityQuery.running = true;
         windowQuery.running = true;
     }
 
     function close(): void {
         root.opened = false;
+        opacityQuery.running = false;
         windowQuery.running = false;
         refreshAfterClose.stop();
     }
@@ -158,6 +163,10 @@ Item {
         target: Hyprland
         enabled: root.opened
         function onRawEvent(event): void {
+            if (event.name === "configreloaded") {
+                opacityQuery.running = true;
+                return;
+            }
             if (event.name !== "closewindow")
                 return;
             const removed = Model.addressKey(event.data);
@@ -180,6 +189,21 @@ Item {
         function onScreensChanged(): void {
             if (root.opened && !Quickshell.screens.includes(root.output))
                 root.dismiss();
+        }
+    }
+
+    Process {
+        id: opacityQuery
+        command: ["omarchy", "hyprland", "window", "transparency"]
+        stdout: StdioCollector { id: opacityOutput }
+        onExited: function (code, status): void {
+            if (root.opened)
+                root.opacityStyle = Model.appearanceForWindowOpacity(code === 0 && status === 0 ? opacityOutput.text : "");
+        }
+        // This also fires when the command could not start.
+        onRunningChanged: {
+            if (!running && root.opened)
+                root.opacityReady = true;
         }
     }
 
@@ -207,10 +231,13 @@ Item {
 
     Omarchy.OverlayWindow {
         id: panel
-        shown: root.opened
+        shown: root.opened && root.opacityReady
         screen: root.output
         WlrLayershell.namespace: root.pluginId
+        BackgroundEffect.blurRegion: shown && root.opacityStyle.blur ? backdropRegion : null
         onContentRevealedChanged: if (contentRevealed) body.forceActiveFocus()
+
+        Region { id: backdropRegion; item: backdrop }
 
         ShortcutInhibitor {
             window: panel
@@ -218,8 +245,9 @@ Item {
         }
 
         Rectangle {
+            id: backdrop
             anchors.fill: parent
-            color: Commons.Util.alpha(root.menuColors.background, 0.94)
+            color: Commons.Util.alpha(root.menuColors.background, root.opacityStyle.backdropAlpha)
             MouseArea {
                 anchors.fill: parent
                 onClicked: root.dismiss()
@@ -287,6 +315,7 @@ Item {
                     activeWorkspace: modelData.id === root.originWorkspace?.id
                     selectedColumn: root.selectedRow === index ? root.selectedColumn : -1
                     selectedWindow: root.selectedWindow
+                    backgroundAlpha: root.opacityStyle.workspaceAlpha
                     previewEnabled: root.opened && root.previews
                         && y + height > workspaceList.contentY && y < workspaceList.contentY + workspaceList.height
                     workspaceLabel: strings.t("workspace").arg(modelData.id > 0

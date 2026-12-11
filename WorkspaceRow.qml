@@ -17,6 +17,7 @@ Rectangle {
     required property bool activeWorkspace
     required property int selectedColumn
     required property int selectedWindow
+    required property real backgroundAlpha
     required property bool previewEnabled
     required property string workspaceLabel
     required property string emptyLabel
@@ -28,7 +29,7 @@ Rectangle {
 
     height: Commons.Style.space(232)
     radius: Commons.Style.cornerRadius
-    color: root.menuColors.background
+    color: Commons.Util.alpha(root.menuColors.background, root.backgroundAlpha)
     border.color: root.selectedColumn >= 0 ? Commons.Color.accent : root.menuColors.border
     border.width: root.selectedColumn >= 0 ? 2 : 1
 

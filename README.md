@@ -40,6 +40,8 @@ You can pan long rows with a horizontal scroll or drag. The plugin shows populat
 
 To open with icon tiles only, use `omarchy-shell shell toggle tugeru.scroll-overview '{"previews":false}'` as the command in your binding.
 
+Scroll Overview follows **Appearance → Windows → Window Opacity**. Opaque hides the desktop behind the overview, Transparent shows it through a tint, and Glassy adds blur when enabled by Hyprland. The overview reads the preset when opened and updates if Hyprland reloads while it is open.
+
 ## Verify a checkout
 
 ```sh

@@ -291,14 +291,10 @@ Item {
         }
     }
 
-    function commitDrop(): void {
-        const plan = root.activeDropPlan;
+    function executePlan(plan, sourceWorkspaceId): void {
         const lua = plan ? Model.buildMoveLua(plan) : null;
-        if (!plan || !lua) {
-            root.cancelDrag();
+        if (!plan || !lua)
             return;
-        }
-        const sourceWorkspaceId = root.pendingDrag ? root.pendingDrag.workspaceId : root.originWorkspace?.id;
         const targetWorkspaceId = plan.type === "moveWorkspace" ? plan.toWorkspaceId : plan.workspaceId;
         const needsFocus = plan.type !== "moveWorkspace" || (Number.isInteger(plan.targetTiledSlot) && plan.targetTiledSlot >= 0);
         root.inFlightMove = true;
@@ -311,7 +307,6 @@ Item {
             fallbackWorkspaceId: sourceWorkspaceId,
             fallbackAddress: plan.address
         };
-        root.cancelDrag();
         if (needsFocus) {
             // Hyprland ignores hl.dsp.focus while an overlay holds exclusive keyboard focus.
             root.pendingMoveLaunch = spec;
@@ -320,6 +315,37 @@ Item {
             return;
         }
         root.launchMove(spec);
+    }
+
+    function commitDrop(): void {
+        const plan = root.activeDropPlan;
+        const sourceWorkspaceId = root.pendingDrag ? root.pendingDrag.workspaceId : root.originWorkspace?.id;
+        root.cancelDrag();
+        root.executePlan(plan, sourceWorkspaceId);
+    }
+
+    function moveSelectedVertical(delta: int): void {
+        if (root.loading || root.readFailed || root.inFlightMove || root.dragActive)
+            return;
+        const sourceWorkspaceId = root.rows[root.selectedRow]?.id;
+        const plan = Model.planKeyboardMoveVertical(
+            root.rows, root.selectedRow, root.selectedColumn, root.selectedWindow, delta
+        );
+        root.executePlan(plan, sourceWorkspaceId);
+    }
+
+    function transferSelectedToWorkspace(digit: int): void {
+        if (root.loading || root.readFailed || root.inFlightMove || root.dragActive)
+            return;
+        const targetId = Model.workspaceIdForDigit(
+            digit, root.output?.name || "", root.originWorkspace, root.monitorBlocks
+        );
+        const sourceWorkspaceId = root.rows[root.selectedRow]?.id;
+        const plan = Model.planKeyboardMoveToWorkspace(
+            root.rows, root.allWorkspaces, root.monitorId,
+            root.selectedRow, root.selectedColumn, root.selectedWindow, targetId
+        );
+        root.executePlan(plan, sourceWorkspaceId);
     }
 
     function selectRow(row, address): void {
@@ -645,6 +671,7 @@ Item {
             Keys.onPressed: function (event): void {
                 const modifiers = event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier);
                 const superOnly = modifiers === Qt.MetaModifier;
+                const superShift = modifiers === (Qt.MetaModifier | Qt.ShiftModifier);
                 const key = event.key;
                 if (key === Qt.Key_Escape) {
                     if (root.dragActive)
@@ -658,10 +685,18 @@ Item {
                     event.accepted = true;
                     return;
                 }
-                if (superOnly && key === Qt.Key_A) root.moveColumn(-1);
-                else if (superOnly && key === Qt.Key_D) root.moveColumn(1);
-                else if (superOnly && key >= Qt.Key_0 && key <= Qt.Key_9) {
-                    const id = Model.workspaceForDigit(key - Qt.Key_0);
+                if (superOnly && key === Qt.Key_A) {
+                    if (!event.isAutoRepeat) root.moveSelectedVertical(-1);
+                } else if (superOnly && key === Qt.Key_D) {
+                    if (!event.isAutoRepeat) root.moveSelectedVertical(1);
+                } else if (superShift) {
+                    const digit = Model.digitForKeyEvent(key, event.nativeScanCode);
+                    if (digit < 0) return;
+                    if (!event.isAutoRepeat) root.transferSelectedToWorkspace(digit);
+                } else if (superOnly && key >= Qt.Key_0 && key <= Qt.Key_9) {
+                    const id = Model.workspaceIdForDigit(
+                        key - Qt.Key_0, root.output?.name || "", root.originWorkspace, root.monitorBlocks
+                    );
                     const index = root.rows.findIndex(row => row.id === id);
                     if (index >= 0) root.selectRow(index, "");
                 } else if (modifiers === 0 && key === Qt.Key_Left) root.moveColumn(-1);

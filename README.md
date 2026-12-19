@@ -30,9 +30,11 @@ You can toggle the overview from a terminal with `omarchy-shell shell toggle tug
 
 | Key | Action |
 | --- | --- |
-| Super+A / Super+D or Left / Right | Select the preceding or following column |
+| Left / Right | Select the preceding or following column |
 | Up / Down | Select a stacked window or move to the neighboring workspace row |
-| Super+1–9 / Super+0 | Select workspace 1–9 / workspace 10 if shown |
+| Super+A / Super+D | Move the selected window up or down (reorders inside a stacked column first, then moves to the neighboring workspace row) |
+| Super+1–9 / Super+0 | Select workspace 1–9 / workspace 10 if shown (per-monitor block) |
+| Super+Shift+1–9 / Super+Shift+0 | Move the selected window to workspace 1–9 / workspace 10 (creates it if empty) and keep following it in the overview |
 | Enter or click a window | Go to the window |
 | Drag a window | Reorder it in its workspace, promote it out of a stack into its own column, or move it to another workspace (including a new workspace row at the bottom while dragging) |
 | Esc or the toggle hotkey | Cancel an active drag, or close the overview |

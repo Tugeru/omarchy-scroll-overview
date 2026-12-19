@@ -324,11 +324,11 @@ Item {
         root.executePlan(plan, sourceWorkspaceId);
     }
 
-    function moveSelectedVertical(delta: int): void {
-        if (root.loading || root.readFailed || root.inFlightMove || root.dragActive)
+    function moveSelectedHorizontal(delta: int): void {
+        if (root.loading || root.readFailed || root.inFlightMove || root.dragActive || !root.horizontalScrolling)
             return;
         const sourceWorkspaceId = root.rows[root.selectedRow]?.id;
-        const plan = Model.planKeyboardMoveVertical(
+        const plan = Model.planKeyboardMoveHorizontal(
             root.rows, root.selectedRow, root.selectedColumn, root.selectedWindow, delta
         );
         root.executePlan(plan, sourceWorkspaceId);
@@ -685,10 +685,12 @@ Item {
                     event.accepted = true;
                     return;
                 }
-                if (superOnly && key === Qt.Key_A) {
-                    if (!event.isAutoRepeat) root.moveSelectedVertical(-1);
-                } else if (superOnly && key === Qt.Key_D) {
-                    if (!event.isAutoRepeat) root.moveSelectedVertical(1);
+                if (superOnly && key === Qt.Key_A) root.moveColumn(-1);
+                else if (superOnly && key === Qt.Key_D) root.moveColumn(1);
+                else if (superShift && key === Qt.Key_A) {
+                    if (!event.isAutoRepeat) root.moveSelectedHorizontal(-1);
+                } else if (superShift && key === Qt.Key_D) {
+                    if (!event.isAutoRepeat) root.moveSelectedHorizontal(1);
                 } else if (superShift) {
                     const digit = Model.digitForKeyEvent(key, event.nativeScanCode);
                     if (digit < 0) return;

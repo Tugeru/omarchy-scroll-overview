@@ -328,7 +328,7 @@ function selectedSource(rows, rowIndex, columnIndex, windowIndex) {
     };
 }
 
-function planKeyboardMoveVertical(rows, rowIndex, columnIndex, windowIndex, delta) {
+function planKeyboardMoveHorizontal(rows, rowIndex, columnIndex, windowIndex, delta) {
     if (delta !== -1 && delta !== 1)
         return null;
     const source = selectedSource(rows, rowIndex, columnIndex, windowIndex);
@@ -337,15 +337,21 @@ function planKeyboardMoveVertical(rows, rowIndex, columnIndex, windowIndex, delt
     const srcRow = rows[rowIndex];
     const srcCol = srcRow.columns[columnIndex];
     const srcWin = srcCol.windows[windowIndex];
-    if (!srcWin.floating && !srcWin.grouped && isScrollingWorkspace(srcRow)
-        && srcCol.windows.length > 1 && srcCol.windows[windowIndex + delta]) {
-        const slot = delta < 0 ? windowIndex + delta : windowIndex + delta + 1;
-        return planDrop(rows, source, { workspaceId: srcRow.id, kind: "stackGap", columnIndex, slot });
-    }
-    const dstRow = rows[rowIndex + delta];
-    if (!dstRow)
+    if (srcWin.floating || srcWin.grouped || !isScrollingWorkspace(srcRow))
         return null;
-    return planDrop(rows, source, { workspaceId: dstRow.id, kind: "workspace", slot: -1 });
+
+    if (srcCol.windows.length > 1) {
+        const slot = delta < 0 ? columnIndex : columnIndex + 1;
+        return planDrop(rows, source, { workspaceId: srcRow.id, kind: "columnGap", slot });
+    }
+
+    let neighbor = columnIndex + delta;
+    while (neighbor >= 0 && neighbor < srcRow.columns.length && srcRow.columns[neighbor].floating)
+        neighbor += delta;
+    if (neighbor < 0 || neighbor >= srcRow.columns.length)
+        return null;
+    const slot = delta < 0 ? neighbor : neighbor + 1;
+    return planDrop(rows, source, { workspaceId: srcRow.id, kind: "columnGap", slot });
 }
 
 function planKeyboardMoveToWorkspace(rows, allWorkspaces, monitorId, rowIndex, columnIndex, windowIndex, targetWorkspaceId) {

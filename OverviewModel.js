@@ -326,6 +326,12 @@ function buildMoveLua(plan) {
         '    hl.dispatch(hl.dsp.layout("swapcol " .. dir))',
         "  end",
         "end",
+        "local function focus_verified(addr_literal, addr_lower)",
+        "  hl.dispatch(hl.dsp.focus({ window = addr_literal }))",
+        "  local fw = hl.get_active_window()",
+        '  if not fw or string.lower(fw.address) ~= addr_lower then result = "focus-blocked"; return false end',
+        "  return true",
+        "end",
         "local target_addr = " + luaString("0x" + address),
         "local win = hl.get_window(" + addrLiteral + ")",
         'if not win then error("missing-window") end',
@@ -369,8 +375,9 @@ function buildMoveLua(plan) {
             lines.push("    local cur = find_pos(cols, target_addr)");
             lines.push("    if cur and #cols > 1 and math.max(0, math.min(" + plan.targetTiledSlot + ", #cols - 1)) ~= cur then");
             lines.push("      did_focus = true");
-            lines.push("      hl.dispatch(hl.dsp.focus({ window = " + addrLiteral + " }))");
-            lines.push("      move_col_to(dst_ws, target_addr, " + plan.targetTiledSlot + ")");
+            lines.push("      if focus_verified(" + addrLiteral + ", target_addr) then");
+            lines.push("        move_col_to(dst_ws, target_addr, " + plan.targetTiledSlot + ")");
+            lines.push("      end");
             lines.push("    end");
             lines.push("  end");
         }
@@ -380,7 +387,7 @@ function buildMoveLua(plan) {
         lines.push('  local sdir = hl.get_config("scrolling.direction")');
         lines.push('  if not ws or ws.tiled_layout ~= "scrolling" or sdir == "up" or sdir == "down" then result = "not-scrolling"; return end');
         lines.push("  did_focus = true");
-        lines.push("  hl.dispatch(hl.dsp.focus({ window = " + addrLiteral + " }))");
+        lines.push("  if not focus_verified(" + addrLiteral + ", target_addr) then return end");
         if (plan.type === "promoteAndMoveColumn") {
             lines.push('  hl.dispatch(hl.dsp.layout("promote"))');
             lines.push("  hl.exec_scheduled_prop_refresh_immediately()");
@@ -399,7 +406,7 @@ function buildMoveLua(plan) {
         lines.push("  if steps == 0 then return end");
         lines.push('  local dir = target_wi > wi and "d" or "u"');
         lines.push("  did_focus = true");
-        lines.push("  hl.dispatch(hl.dsp.focus({ window = " + addrLiteral + " }))");
+        lines.push("  if not focus_verified(" + addrLiteral + ", target_addr) then return end");
         lines.push("  for _ = 1, steps do");
         lines.push("    hl.dispatch(hl.dsp.window.swap({ direction = dir }))");
         lines.push("  end");

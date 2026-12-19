@@ -43,6 +43,8 @@ Item {
     property var pendingRebuildTarget: null
     property bool inFlightMove: false
     property int moveGeneration: 0
+    property int overlayKeyboardFocus: WlrKeyboardFocus.Exclusive
+    property var pendingMoveLaunch: null
     property var pendingDrag: null
     property bool dragActive: false
     property real dragPointerX: 0
@@ -107,6 +109,8 @@ Item {
         root.loading = true;
         root.inFlightMove = false;
         root.moveGeneration++;
+        root.overlayKeyboardFocus = WlrKeyboardFocus.Exclusive;
+        root.pendingMoveLaunch = null;
         root.deferredCloseRefresh = false;
         root.opacityReady = false;
         root.opened = true;
@@ -125,8 +129,11 @@ Item {
         workspaceQuery.running = false;
         root.queryGeneration++;
         refreshAfterClose.stop();
+        moveAfterFocusRelease.stop();
         root.inFlightMove = false;
         root.moveGeneration++;
+        root.overlayKeyboardFocus = WlrKeyboardFocus.Exclusive;
+        root.pendingMoveLaunch = null;
         root.deferredCloseRefresh = false;
     }
 
@@ -272,6 +279,18 @@ Item {
         root.dropStackSlot = target.kind === "stackGap" ? target.slot : -1;
     }
 
+    function launchMove(spec): void {
+        if (!spec || !root.opened || !root.inFlightMove || spec.generation !== root.moveGeneration)
+            return;
+        const proc = moveProcessComponent.createObject(root, spec);
+        if (!proc) {
+            root.overlayKeyboardFocus = WlrKeyboardFocus.Exclusive;
+            root.inFlightMove = false;
+            root.pendingMoveLaunch = null;
+            root.refreshState(spec.fallbackWorkspaceId, spec.fallbackAddress);
+        }
+    }
+
     function commitDrop(): void {
         const plan = root.activeDropPlan;
         const lua = plan ? Model.buildMoveLua(plan) : null;
@@ -281,18 +300,26 @@ Item {
         }
         const sourceWorkspaceId = root.pendingDrag ? root.pendingDrag.workspaceId : root.originWorkspace?.id;
         const targetWorkspaceId = plan.type === "moveWorkspace" ? plan.toWorkspaceId : plan.workspaceId;
+        const needsFocus = plan.type !== "moveWorkspace" || (Number.isInteger(plan.targetTiledSlot) && plan.targetTiledSlot >= 0);
         root.inFlightMove = true;
         root.moveGeneration++;
-        const gen = root.moveGeneration;
-        root.cancelDrag();
-        moveProcessComponent.createObject(root, {
+        const spec = {
             command: ["hyprctl", "eval", lua],
-            generation: gen,
+            generation: root.moveGeneration,
             targetWorkspaceId,
             targetAddress: plan.address,
             fallbackWorkspaceId: sourceWorkspaceId,
             fallbackAddress: plan.address
-        });
+        };
+        root.cancelDrag();
+        if (needsFocus) {
+            // Hyprland ignores hl.dsp.focus while an overlay holds exclusive keyboard focus.
+            root.pendingMoveLaunch = spec;
+            root.overlayKeyboardFocus = WlrKeyboardFocus.None;
+            moveAfterFocusRelease.restart();
+            return;
+        }
+        root.launchMove(spec);
     }
 
     function selectRow(row, address): void {
@@ -403,6 +430,16 @@ Item {
                 return;
             }
             root.rebuild(root.rows[root.selectedRow]?.id, root.currentWindow()?.address);
+        }
+    }
+
+    Timer {
+        id: moveAfterFocusRelease
+        interval: 50
+        onTriggered: {
+            const spec = root.pendingMoveLaunch;
+            root.pendingMoveLaunch = null;
+            root.launchMove(spec);
         }
     }
 
@@ -557,6 +594,7 @@ Item {
                 if (!succeeded)
                     console.warn("Scroll Overview move failed:", code, output, moveError.text.trim());
                 if (root.opened && root.inFlightMove && oneShotMove.generation === root.moveGeneration) {
+                    root.overlayKeyboardFocus = WlrKeyboardFocus.Exclusive;
                     body.forceActiveFocus();
                     if (succeeded)
                         root.refreshState(oneShotMove.targetWorkspaceId, oneShotMove.targetAddress);
@@ -571,6 +609,7 @@ Item {
     Omarchy.OverlayWindow {
         id: panel
         shown: root.opened && root.opacityReady
+        shownKeyboardFocus: root.overlayKeyboardFocus
         screen: root.output
         WlrLayershell.namespace: root.pluginId
         BackgroundEffect.blurRegion: shown && root.opacityStyle.blur ? backdropRegion : null

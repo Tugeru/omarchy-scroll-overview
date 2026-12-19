@@ -25,6 +25,7 @@ Rectangle {
     property string dropHereLabel: ""
     property bool dragActive: false
     property string dragSourceAddress: ""
+    property bool horizontalScrolling: true
     property bool dropHighlight: false
     property int dropColumnSlot: -1
     property int dropStackColumn: -1
@@ -73,7 +74,7 @@ Rectangle {
         return rects;
     }
 
-    function hitTest(rowX: real, rowY: real) {
+    function hitTest(rowX: real, rowY: real): var {
         if (root.row.columns.length === 0)
             return { kind: "emptyWorkspace", workspaceId: root.row.id };
 
@@ -114,7 +115,7 @@ Rectangle {
         return null;
     }
 
-    function dropTargetAt(rowX: real, rowY: real, dragSource) {
+    function dropTargetAt(rowX: real, rowY: real, dragSource): var {
         if (!dragSource)
             return null;
         if (root.row.columns.length === 0) {
@@ -124,7 +125,7 @@ Rectangle {
         }
 
         const sameWorkspace = dragSource.workspaceId === root.row.id;
-        const canReorder = !dragSource.floating && !dragSource.grouped && root.row.tiledLayout === "scrolling";
+        const canReorder = root.horizontalScrolling && !dragSource.floating && !dragSource.grouped && root.row.tiledLayout === "scrolling";
         if (!canReorder) {
             return sameWorkspace ? null : { workspaceId: root.row.id, kind: "workspace", slot: -1, columnIndex: -1 };
         }
@@ -282,7 +283,7 @@ Rectangle {
                     height: windowRow.height
                     spacing: 4
 
-                    function tileItemAt(i: int) {
+                    function tileItemAt(i: int): var {
                         return tiles.itemAt(i);
                     }
 
@@ -363,7 +364,7 @@ Rectangle {
                                 radius: parent.radius
                                 border.color: Commons.Color.accent
                                 border.width: 2
-                                visible: root.dragActive ? tile.isDragSource : (tile.selected || hover.hovered)
+                                visible: !!root && (root.dragActive ? tile.isDragSource : (tile.selected || hover.hovered))
                             }
 
                             HoverHandler { id: hover }

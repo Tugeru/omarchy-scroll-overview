@@ -26,6 +26,7 @@ Item {
     property var allWorkspaces: []
     property var workspaceLayouts: ({})
     property var monitorBlocks: ({})
+    property bool horizontalScrolling: true
     property var rows: []
     property int selectedRow: 0
     property int selectedColumn: 0
@@ -38,10 +39,10 @@ Item {
     property var opacityStyle: Model.appearanceForWindowOpacity("")
     property bool clientsLoaded: false
     property bool workspacesLoaded: false
+    property int queryGeneration: 0
     property var pendingRebuildTarget: null
     property bool inFlightMove: false
     property int moveGeneration: 0
-    property var pendingMoveTarget: null
     property var pendingDrag: null
     property bool dragActive: false
     property real dragPointerX: 0
@@ -100,17 +101,18 @@ Item {
         root.clients = [];
         root.allWorkspaces = [];
         root.workspaceLayouts = ({});
+        root.horizontalScrolling = true;
         root.rows = [];
         root.readFailed = false;
         root.loading = true;
         root.inFlightMove = false;
         root.moveGeneration++;
-        root.pendingMoveTarget = null;
         root.deferredCloseRefresh = false;
         root.opacityReady = false;
         root.opened = true;
         monitorBlocksFile.reload();
         opacityQuery.running = true;
+        scrollingDirectionQuery.running = true;
         root.refreshState(root.originWorkspace?.id, root.originWindow);
     }
 
@@ -118,11 +120,13 @@ Item {
         root.opened = false;
         root.cancelDrag();
         opacityQuery.running = false;
+        scrollingDirectionQuery.running = false;
         windowQuery.running = false;
         workspaceQuery.running = false;
+        root.queryGeneration++;
         refreshAfterClose.stop();
         root.inFlightMove = false;
-        root.pendingMoveTarget = null;
+        root.moveGeneration++;
         root.deferredCloseRefresh = false;
     }
 
@@ -133,11 +137,15 @@ Item {
     }
 
     function refreshState(workspaceId, address): void {
+        root.queryGeneration++;
+        const gen = root.queryGeneration;
         root.pendingRebuildTarget = { workspaceId, address };
         root.clientsLoaded = false;
         root.workspacesLoaded = false;
         windowQuery.running = false;
         workspaceQuery.running = false;
+        windowQuery.generation = gen;
+        workspaceQuery.generation = gen;
         windowQuery.running = true;
         workspaceQuery.running = true;
     }
@@ -150,8 +158,9 @@ Item {
         root.deferredCloseRefresh = false;
         const target = root.pendingRebuildTarget || { workspaceId: root.originWorkspace?.id, address: root.originWindow };
         root.pendingRebuildTarget = null;
-        root.pendingMoveTarget = null;
-        if (!root.readFailed)
+        if (root.readFailed)
+            root.rows = [];
+        else
             root.rebuild(target.workspaceId, target.address);
     }
 
@@ -180,25 +189,33 @@ Item {
         }
     }
 
-    function hitTestAt(bodyX: real, bodyY: real) {
+    function rowItemAt(bodyX: real, bodyY: real): var {
         const listPt = body.mapToItem(workspaceList, bodyX, bodyY);
         if (listPt.x < 0 || listPt.x > workspaceList.width || listPt.y < 0 || listPt.y > workspaceList.height)
             return null;
         const contentPt = body.mapToItem(workspaceList.contentItem, bodyX, bodyY);
-        const rowItem = workspaceList.itemAt(contentPt.x, contentPt.y);
+        return workspaceList.itemAt(contentPt.x, contentPt.y);
+    }
+
+    function hitTestAt(bodyX: real, bodyY: real): var {
+        const rowItem = root.rowItemAt(bodyX, bodyY);
         if (!rowItem || typeof rowItem.hitTest !== "function")
             return null;
         const rowPt = body.mapToItem(rowItem, bodyX, bodyY);
         return rowItem.hitTest(rowPt.x, rowPt.y);
     }
 
-    function hoveredRowItem(bodyX: real, bodyY: real) {
-        const listPt = body.mapToItem(workspaceList, bodyX, bodyY);
-        if (listPt.x < 0 || listPt.x > workspaceList.width || listPt.y < 0 || listPt.y > workspaceList.height)
-            return null;
-        const contentPt = body.mapToItem(workspaceList.contentItem, bodyX, bodyY);
-        const rowItem = workspaceList.itemAt(contentPt.x, contentPt.y);
+    function hoveredRowItem(bodyX: real, bodyY: real): var {
+        const rowItem = root.rowItemAt(bodyX, bodyY);
         return rowItem && typeof rowItem.dropTargetAt === "function" ? rowItem : null;
+    }
+
+    function ghostWidthFor(hit): real {
+        return hit ? Math.min(Commons.Style.space(280), Math.max(Commons.Style.space(120), hit.width)) : 0;
+    }
+
+    function ghostHeightFor(hit): real {
+        return hit ? Math.min(Commons.Style.space(180), Math.max(Commons.Style.space(76), hit.height)) : 0;
     }
 
     function updateDropTarget(): void {
@@ -215,7 +232,7 @@ Item {
         if (root.newWorkspaceId > 0 && workspaceList.footerItem && workspaceList.footerItem.visible) {
             const footerPt = body.mapToItem(workspaceList.footerItem, root.dragPointerX, root.dragPointerY);
             if (footerPt.x >= 0 && footerPt.x <= workspaceList.footerItem.width
-                && footerPt.y >= 0 && footerPt.y <= workspaceList.footerItem.height) {
+                && footerPt.y >= Commons.Style.space(12) && footerPt.y <= workspaceList.footerItem.height) {
                 const target = {
                     workspaceId: root.newWorkspaceId,
                     workspaceName: String(root.newWorkspaceId),
@@ -262,14 +279,20 @@ Item {
             root.cancelDrag();
             return;
         }
+        const sourceWorkspaceId = root.pendingDrag ? root.pendingDrag.workspaceId : root.originWorkspace?.id;
         const targetWorkspaceId = plan.type === "moveWorkspace" ? plan.toWorkspaceId : plan.workspaceId;
-        root.pendingMoveTarget = { workspaceId: targetWorkspaceId, address: plan.address };
         root.inFlightMove = true;
         root.moveGeneration++;
-        moveProcess.generation = root.moveGeneration;
+        const gen = root.moveGeneration;
         root.cancelDrag();
-        moveProcess.command = ["hyprctl", "eval", lua];
-        moveProcess.running = true;
+        moveProcessComponent.createObject(root, {
+            command: ["hyprctl", "eval", lua],
+            generation: gen,
+            targetWorkspaceId,
+            targetAddress: plan.address,
+            fallbackWorkspaceId: sourceWorkspaceId,
+            fallbackAddress: plan.address
+        });
     }
 
     function selectRow(row, address): void {
@@ -350,6 +373,7 @@ Item {
         function onRawEvent(event): void {
             if (event.name === "configreloaded") {
                 opacityQuery.running = true;
+                scrollingDirectionQuery.running = true;
                 return;
             }
             if (event.name !== "closewindow")
@@ -448,11 +472,24 @@ Item {
     }
 
     Process {
+        id: scrollingDirectionQuery
+        command: ["hyprctl", "repl", 'return tostring(hl.get_config("scrolling.direction"))']
+        stdout: StdioCollector { id: scrollingDirectionOutput }
+        onExited: function (code, status): void {
+            if (!root.opened || code !== 0 || status !== 0)
+                return;
+            const dir = scrollingDirectionOutput.text.trim();
+            root.horizontalScrolling = dir !== "up" && dir !== "down";
+        }
+    }
+
+    Process {
         id: windowQuery
+        property int generation: 0
         command: ["hyprctl", "-j", "clients"]
         stdout: StdioCollector { id: windowOutput }
         onExited: function (code, status): void {
-            if (!root.opened)
+            if (!root.opened || generation !== root.queryGeneration)
                 return;
             try {
                 if (code !== 0 || status !== 0)
@@ -472,10 +509,11 @@ Item {
 
     Process {
         id: workspaceQuery
+        property int generation: 0
         command: ["hyprctl", "-j", "workspaces"]
         stdout: StdioCollector { id: workspaceOutput }
         onExited: function (code, status): void {
-            if (!root.opened)
+            if (!root.opened || generation !== root.queryGeneration)
                 return;
             const layouts = {};
             let list = [];
@@ -500,20 +538,33 @@ Item {
         }
     }
 
-    Process {
-        id: moveProcess
-        property int generation: 0
-        stdout: StdioCollector { id: moveOutput }
-        stderr: StdioCollector { id: moveError }
-        onExited: function (code, status): void {
-            const output = moveOutput.text.trim();
-            if (code !== 0 || status !== 0 || output !== "ok")
-                console.warn("Scroll Overview move failed:", code, output, moveError.text.trim());
-            if (!root.opened || !root.inFlightMove || generation !== root.moveGeneration)
-                return;
-            const target = root.pendingMoveTarget || { workspaceId: root.originWorkspace?.id, address: root.originWindow };
-            body.forceActiveFocus();
-            root.refreshState(target.workspaceId, target.address);
+    Component {
+        id: moveProcessComponent
+
+        Process {
+            id: oneShotMove
+            property int generation: 0
+            property var targetWorkspaceId: null
+            property string targetAddress: ""
+            property var fallbackWorkspaceId: null
+            property string fallbackAddress: ""
+            stdout: StdioCollector { id: moveOutput }
+            stderr: StdioCollector { id: moveError }
+            Component.onCompleted: running = true
+            onExited: function (code, status): void {
+                const output = moveOutput.text.trim();
+                const succeeded = code === 0 && status === 0 && output === "ok";
+                if (!succeeded)
+                    console.warn("Scroll Overview move failed:", code, output, moveError.text.trim());
+                if (root.opened && root.inFlightMove && oneShotMove.generation === root.moveGeneration) {
+                    body.forceActiveFocus();
+                    if (succeeded)
+                        root.refreshState(oneShotMove.targetWorkspaceId, oneShotMove.targetAddress);
+                    else
+                        root.refreshState(oneShotMove.fallbackWorkspaceId, oneShotMove.fallbackAddress);
+                }
+                oneShotMove.destroy();
+            }
         }
     }
 
@@ -650,6 +701,7 @@ Item {
                     untitledLabel: strings.t("untitled")
                     dragActive: root.dragActive
                     dragSourceAddress: root.dragActive && root.pendingDrag ? root.pendingDrag.address : ""
+                    horizontalScrolling: root.horizontalScrolling
                     dropHighlight: root.dragActive && root.dropRowIndex === index
                     dropColumnSlot: root.dragActive && root.dropRowIndex === index ? root.dropColumnSlot : -1
                     dropStackColumn: root.dragActive && root.dropRowIndex === index ? root.dropStackColumn : -1
@@ -684,10 +736,8 @@ Item {
                     root.dragToplevel = null;
                     root.clearDropState();
                     if (hit.kind === "tile") {
-                        const gw = Math.min(Commons.Style.space(280), Math.max(Commons.Style.space(120), hit.width));
-                        const gh = Math.min(Commons.Style.space(180), Math.max(Commons.Style.space(76), hit.height));
-                        root.dragGrabX = gw / 2;
-                        root.dragGrabY = gh / 2;
+                        root.dragGrabX = root.ghostWidthFor(hit) / 2;
+                        root.dragGrabY = root.ghostHeightFor(hit) / 2;
                     }
                     mouse.accepted = true;
                 }
@@ -731,8 +781,8 @@ Item {
                 id: dragGhost
                 z: 20
                 visible: root.dragActive && !!root.pendingDrag && root.pendingDrag.kind === "tile"
-                width: visible ? Math.min(Commons.Style.space(280), Math.max(Commons.Style.space(120), root.pendingDrag.width)) : 0
-                height: visible ? Math.min(Commons.Style.space(180), Math.max(Commons.Style.space(76), root.pendingDrag.height)) : 0
+                width: visible ? root.ghostWidthFor(root.pendingDrag) : 0
+                height: visible ? root.ghostHeightFor(root.pendingDrag) : 0
                 x: Math.max(0, Math.min(body.width - width, root.dragPointerX - root.dragGrabX))
                 y: Math.max(workspaceList.y, Math.min(workspaceList.y + workspaceList.height - height, root.dragPointerY - root.dragGrabY))
                 color: root.menuColors.selectedBackground
@@ -766,9 +816,13 @@ Item {
 
                     ScreencopyView {
                         id: ghostPreview
+                        readonly property var liveToplevel: root.dragActive && root.previews && root.dragToplevel
+                            && Hyprland.toplevels.values.includes(root.dragToplevel)
+                            ? root.dragToplevel
+                            : null
                         anchors.centerIn: parent
                         constraintSize: Qt.size(Math.max(1, ghostImageArea.width), Math.max(1, ghostImageArea.height))
-                        captureSource: root.dragActive && root.previews && root.dragToplevel ? (root.dragToplevel.wayland ?? null) : null
+                        captureSource: liveToplevel ? (liveToplevel.wayland ?? null) : null
                         visible: hasContent
                     }
                 }

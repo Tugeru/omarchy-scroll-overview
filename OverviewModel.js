@@ -231,7 +231,7 @@ function planDrop(rows, source, target) {
         return null;
 
     if (target.kind === "stackGap") {
-        if (target.columnIndex !== source.columnIndex || srcCol.windows.length < 2)
+        if (target.columnIndex !== source.columnIndex || srcCol.windows.length < 2 || !Number.isInteger(target.slot))
             return null;
         const clampedSlot = Math.max(0, Math.min(target.slot, srcCol.windows.length));
         const toWindow = clampedSlot > source.windowIndex ? clampedSlot - 1 : clampedSlot;
@@ -247,7 +247,7 @@ function planDrop(rows, source, target) {
         };
     }
 
-    if (target.kind !== "columnGap")
+    if (target.kind !== "columnGap" || !Number.isInteger(target.slot))
         return null;
 
     const visualSlot = Math.max(0, Math.min(target.slot, srcRow.columns.length));
@@ -328,17 +328,25 @@ function buildMoveLua(plan) {
         "end",
         "local target_addr = " + luaString("0x" + address),
         "local win = hl.get_window(" + addrLiteral + ")",
-        'if not win then return "missing-window" end',
+        'if not win then error("missing-window") end',
         "local orig_win = hl.get_active_window()",
+        "local orig_win_addr = orig_win and string.lower(orig_win.address) or nil",
         "local orig_ws = hl.get_active_workspace()",
+        "local orig_ws_id = orig_ws and orig_ws.id or nil",
+        "local orig_ws_name = orig_ws and orig_ws.name or nil",
+        "local orig_ws_special = orig_ws and orig_ws.special or false",
         "local orig_cursor = hl.get_cursor_pos()",
         'local orig_anim = hl.get_config("animations.enabled")',
         'local orig_warp = hl.get_config("cursor.warp_on_change_workspace")',
         'local orig_wrap = hl.get_config("scrolling.wrap_swapcol")',
-        'local did_focus = false',
+        "local override_cfg, restore_cfg = {}, {}",
+        "if orig_anim ~= nil then override_cfg.animations = { enabled = false }; restore_cfg.animations = { enabled = orig_anim } end",
+        "if orig_warp ~= nil then override_cfg.cursor = { warp_on_change_workspace = 0 }; restore_cfg.cursor = { warp_on_change_workspace = orig_warp } end",
+        "if orig_wrap ~= nil then override_cfg.scrolling = { wrap_swapcol = false }; restore_cfg.scrolling = { wrap_swapcol = orig_wrap } end",
+        "local did_focus = false",
         'local result = "ok"',
         "local ok, err = pcall(function()",
-        "  hl.config({ animations = { enabled = false }, cursor = { warp_on_change_workspace = 0 }, scrolling = { wrap_swapcol = false } })"
+        "  if next(override_cfg) ~= nil then hl.config(override_cfg) end"
     ];
 
     if (plan.type === "moveWorkspace") {
@@ -400,20 +408,22 @@ function buildMoveLua(plan) {
     }
 
     lines.push("  if did_focus then");
-    lines.push("    if orig_win and orig_win.mapped and orig_ws and orig_win.workspace and orig_win.workspace.id == orig_ws.id then");
-    lines.push('      hl.dispatch(hl.dsp.focus({ window = "address:" .. orig_win.address }))');
-    lines.push("    elseif orig_ws and orig_ws.id and orig_ws.id > 0 then");
-    lines.push("      hl.dispatch(hl.dsp.focus({ workspace = tostring(orig_ws.id) }))");
-    lines.push('    elseif orig_ws and orig_ws.name and orig_ws.name ~= "" and not orig_ws.special then');
-    lines.push('      hl.dispatch(hl.dsp.focus({ workspace = "name:" .. orig_ws.name }))');
+    lines.push('    local cur_orig = orig_win_addr and orig_win_addr ~= target_addr and hl.get_window("address:" .. orig_win_addr) or nil');
+    lines.push("    if cur_orig and cur_orig.mapped and orig_ws_id ~= nil and cur_orig.workspace and cur_orig.workspace.id == orig_ws_id then");
+    lines.push('      hl.dispatch(hl.dsp.focus({ window = "address:" .. orig_win_addr }))');
+    lines.push("    elseif orig_ws_id and orig_ws_id > 0 then");
+    lines.push("      hl.dispatch(hl.dsp.focus({ workspace = tostring(orig_ws_id) }))");
+    lines.push('    elseif orig_ws_name and orig_ws_name ~= "" and not orig_ws_special then');
+    lines.push('      hl.dispatch(hl.dsp.focus({ workspace = "name:" .. orig_ws_name }))');
     lines.push("    end");
     lines.push("    if orig_cursor then");
     lines.push("      hl.dispatch(hl.dsp.cursor.move({ x = math.floor(orig_cursor.x), y = math.floor(orig_cursor.y) }))");
     lines.push("    end");
     lines.push("  end");
     lines.push("end)");
-    lines.push("hl.config({ animations = { enabled = orig_anim }, cursor = { warp_on_change_workspace = orig_warp }, scrolling = { wrap_swapcol = orig_wrap } })");
-    lines.push('if not ok then return "error:" .. tostring(err) end');
+    lines.push("if next(restore_cfg) ~= nil then pcall(function() hl.config(restore_cfg) end) end");
+    lines.push('if not ok then error("error:" .. tostring(err)) end');
+    lines.push('if result ~= "ok" then error(result) end');
     lines.push("return result");
     return lines.join("\n");
 }

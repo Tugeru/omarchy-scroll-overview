@@ -294,11 +294,13 @@ test("escapes and rejects unsafe Lua strings, addresses, and workspace selectors
     assert.ok(namedLua.includes("pcall(function() hl.config(restore_cfg) end)"));
     assert.ok(namedLua.includes('if not ok then error("error:" .. tostring(err)) end'));
     assert.ok(namedLua.includes('if result ~= "ok" then error(result) end'));
+    assert.ok(namedLua.includes('result = "focus-blocked"'));
     assert.ok(namedLua.includes("orig_win_addr ~= target_addr"));
     assert.ok(namedLua.includes("local orig_ws_id = orig_ws and orig_ws.id or nil"));
     assert.ok(namedLua.includes("hl.dsp.cursor.move"));
 
     const promoteLua = buildMoveLua({ type: "promoteAndMoveColumn", address: "a1", workspaceId: 1, toTiledColumn: 2 });
+    assert.ok(promoteLua.includes('if not focus_verified("address:0xa1", target_addr) then return end'));
     assert.ok(promoteLua.includes('hl.dispatch(hl.dsp.layout("promote"))'));
     assert.ok(promoteLua.includes("hl.exec_scheduled_prop_refresh_immediately()"));
     assert.ok(promoteLua.includes("move_col_to(ws, target_addr, 2)"));

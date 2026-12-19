@@ -5,8 +5,26 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const code = readFileSync(path.join(__dirname, "../OverviewModel.js"), "utf8");
-const { addressKey, workspaceRows, selectionFor, workspaceForDigit, appearanceForWindowOpacity } = vm.runInNewContext(
-    code + "\n({ addressKey, workspaceRows, selectionFor, workspaceForDigit, appearanceForWindowOpacity })"
+const {
+    addressKey,
+    workspaceRows,
+    selectionFor,
+    workspaceForDigit,
+    appearanceForWindowOpacity,
+    parseMonitorBlocks,
+    nextWorkspaceId,
+    luaString,
+    workspaceSelector,
+    columnInsertSlot,
+    stackInsertSlot,
+    planDrop,
+    buildMoveLua
+} = vm.runInNewContext(
+    code + `\n({
+        addressKey, workspaceRows, selectionFor, workspaceForDigit, appearanceForWindowOpacity,
+        parseMonitorBlocks, nextWorkspaceId, luaString, workspaceSelector,
+        columnInsertSlot, stackInsertSlot, planDrop, buildMoveLua
+    })`
 );
 
 function window(address, workspace, x, y, overrides) {
@@ -19,6 +37,10 @@ function window(address, workspace, x, y, overrides) {
         size: [800, 600],
         ...overrides
     };
+}
+
+function plain(value) {
+    return JSON.parse(JSON.stringify(value));
 }
 
 function columnAddresses(row) {
@@ -74,4 +96,311 @@ test("uses a solid backdrop only for Opaque and requests blur only for Glassy", 
     assert.deepEqual([opaque.blur, transparent.blur, glassy.blur], [false, false, true]);
     assert.deepEqual(appearanceForWindowOpacity(""), transparent);
     assert.deepEqual(appearanceForWindowOpacity("unknown"), transparent);
+});
+
+test("attaches workspace layouts and computes column/stack insertion slots", () => {
+    const rows = workspaceRows([
+        window("0x1", 1, 0, 0),
+        window("0x2", 2, 0, 0, { floating: true })
+    ], 0, { id: 1, name: "1" }, { 1: "scrolling", 2: "dwindle" });
+    assert.equal(rows[0].tiledLayout, "scrolling");
+    assert.equal(rows[0].columns[0].floating, false);
+    assert.equal(rows[1].tiledLayout, "dwindle");
+    assert.equal(rows[1].columns[0].floating, true);
+
+    assert.equal(columnInsertSlot([], 50), 0);
+    const rects = [{ x: 0, width: 100 }, { x: 110, width: 100 }, { x: 220, width: 100 }];
+    assert.equal(columnInsertSlot(rects, 10), 0);
+    assert.equal(columnInsertSlot(rects, 50), 1);
+    assert.equal(columnInsertSlot(rects, 159), 1);
+    assert.equal(columnInsertSlot(rects, 160), 2);
+    assert.equal(columnInsertSlot(rects, 350), 3);
+
+    assert.equal(stackInsertSlot([], 20), 0);
+    const tiles = [{ y: 0, height: 100 }, { y: 104, height: 100 }];
+    assert.equal(stackInsertSlot(tiles, 49), 0);
+    assert.equal(stackInsertSlot(tiles, 50), 1);
+    assert.equal(stackInsertSlot(tiles, 160), 2);
+});
+
+test("parses monitor blocks and picks the next free workspace ID in the monitor block", () => {
+    const blocks = parseMonitorBlocks("0\tHDMI-A-1\tHAX M2488\n1\tDP-1\tDell\n");
+    assert.deepEqual(plain(blocks), { "HDMI-A-1": 0, "DP-1": 1 });
+    assert.equal(nextWorkspaceId("HDMI-A-1", { id: 1 }, [{ id: 1 }, { id: 3 }, { id: 4 }], [], blocks), 2);
+    assert.equal(nextWorkspaceId("DP-1", { id: 11 }, [{ id: 11 }, { id: 12 }], [window("0x1", 13, 0, 0)], blocks), 14);
+    assert.equal(
+        nextWorkspaceId("HDMI-A-1", { id: 1 }, Array.from({ length: 10 }, (_, i) => ({ id: i + 1 })), [], blocks),
+        0
+    );
+    assert.equal(nextWorkspaceId("UNKNOWN", { id: 21 }, [{ id: 21 }], [], {}), 22);
+});
+
+test("plans same-workspace column insertion ignoring floating columns and no-op gaps", () => {
+    const [row] = workspaceRows([
+        window("0x1", 1, 0, 0),
+        window("0x9", 1, 50, 0, { floating: true }),
+        window("0x2", 1, 100, 0),
+        window("0x3", 1, 200, 0)
+    ], 0, { id: 1, name: "1" }, { 1: "scrolling" });
+    // Visual columns: [1(tiled 0), 9(float), 2(tiled 1), 3(tiled 2)]
+    const srcA = { workspaceId: 1, columnIndex: 0, windowIndex: 0, address: "1", floating: false };
+    assert.equal(planDrop([row], srcA, { workspaceId: 1, kind: "columnGap", slot: 0 }), null);
+    assert.equal(planDrop([row], srcA, { workspaceId: 1, kind: "columnGap", slot: 1 }), null);
+    assert.equal(planDrop([row], srcA, { workspaceId: 1, kind: "columnGap", slot: 2 }), null); // only crossed floating col
+    assert.deepEqual(plain(planDrop([row], srcA, { workspaceId: 1, kind: "columnGap", slot: 3 })), {
+        type: "moveColumn",
+        address: "1",
+        workspaceId: 1,
+        fromTiledColumn: 0,
+        toTiledColumn: 1
+    });
+    assert.deepEqual(plain(planDrop([row], srcA, { workspaceId: 1, kind: "columnGap", slot: 4 })), {
+        type: "moveColumn",
+        address: "1",
+        workspaceId: 1,
+        fromTiledColumn: 0,
+        toTiledColumn: 2
+    });
+
+    const srcFloat = { workspaceId: 1, columnIndex: 1, windowIndex: 0, address: "9", floating: true };
+    assert.equal(planDrop([row], srcFloat, { workspaceId: 1, kind: "columnGap", slot: 4 }), null);
+});
+
+test("plans promote-and-move and vertical reorder for stacked columns", () => {
+    const [row] = workspaceRows([
+        window("0x1", 1, 0, 0),
+        window("0x2", 1, 0, 500),
+        window("0x3", 1, 900, 0),
+        window("0x4", 1, 1800, 0)
+    ], 0, { id: 1, name: "1" }, { 1: "scrolling" });
+    const src = { workspaceId: 1, columnIndex: 0, windowIndex: 0, address: "1", floating: false };
+
+    assert.deepEqual(plain(planDrop([row], src, { workspaceId: 1, kind: "columnGap", slot: 0 })), {
+        type: "promoteAndMoveColumn",
+        address: "1",
+        workspaceId: 1,
+        fromTiledColumn: 0,
+        toTiledColumn: 0
+    });
+    assert.deepEqual(plain(planDrop([row], src, { workspaceId: 1, kind: "columnGap", slot: 1 })), {
+        type: "promoteAndMoveColumn",
+        address: "1",
+        workspaceId: 1,
+        fromTiledColumn: 0,
+        toTiledColumn: 1
+    });
+    assert.deepEqual(plain(planDrop([row], src, { workspaceId: 1, kind: "columnGap", slot: 3 })), {
+        type: "promoteAndMoveColumn",
+        address: "1",
+        workspaceId: 1,
+        fromTiledColumn: 0,
+        toTiledColumn: 3
+    });
+
+    assert.equal(planDrop([row], src, { workspaceId: 1, kind: "stackGap", columnIndex: 0, slot: 0 }), null);
+    assert.equal(planDrop([row], src, { workspaceId: 1, kind: "stackGap", columnIndex: 0, slot: 1 }), null);
+    assert.deepEqual(plain(planDrop([row], src, { workspaceId: 1, kind: "stackGap", columnIndex: 0, slot: 2 })), {
+        type: "reorderInColumn",
+        address: "1",
+        workspaceId: 1,
+        columnIndex: 0,
+        fromWindow: 0,
+        toWindow: 1
+    });
+});
+
+test("plans cross-workspace moves, new workspaces, and rejects non-scrolling reorders and grouped tiles", () => {
+    const rows = workspaceRows([
+        window("0x1", 1, 0, 0),
+        window("0x2", 2, 0, 0),
+        window("0x3", 2, 900, 0),
+        window("0x4", 3, 0, 0, { floating: true }),
+        window("0x5", 4, 0, 0, { grouped: ["0x5", "0x6"] })
+    ], 0, { id: 1, name: "1" }, { 1: "scrolling", 2: "scrolling", 3: "dwindle", 4: "scrolling" });
+
+    assert.deepEqual(
+        plain(planDrop(rows, { workspaceId: 1, columnIndex: 0, windowIndex: 0, address: "1" }, { workspaceId: 2, kind: "columnGap", slot: 1 })),
+        {
+            type: "moveWorkspace",
+            address: "1",
+            fromWorkspaceId: 1,
+            toWorkspaceId: 2,
+            workspaceSelector: "2",
+            targetTiledSlot: 1
+        }
+    );
+    assert.deepEqual(
+        plain(planDrop(rows, { workspaceId: 1, columnIndex: 0, windowIndex: 0, address: "1" }, { workspaceId: 5, workspaceName: "5", kind: "newWorkspace", slot: 0 })),
+        {
+            type: "moveWorkspace",
+            address: "1",
+            fromWorkspaceId: 1,
+            toWorkspaceId: 5,
+            workspaceSelector: "5",
+            targetTiledSlot: null
+        }
+    );
+    assert.deepEqual(
+        plain(planDrop(rows, { workspaceId: 3, columnIndex: 0, windowIndex: 0, address: "4", floating: true }, { workspaceId: 2, kind: "columnGap", slot: 1 })),
+        {
+            type: "moveWorkspace",
+            address: "4",
+            fromWorkspaceId: 3,
+            toWorkspaceId: 2,
+            workspaceSelector: "2",
+            targetTiledSlot: null
+        }
+    );
+    assert.equal(
+        planDrop(rows, { workspaceId: 3, columnIndex: 0, windowIndex: 0, address: "4", floating: true }, { workspaceId: 3, kind: "columnGap", slot: 1 }),
+        null
+    );
+    assert.equal(
+        planDrop(rows, { workspaceId: 4, columnIndex: 0, windowIndex: 0, address: "5" }, { workspaceId: 4, kind: "columnGap", slot: 1 }),
+        null
+    );
+    assert.equal(
+        planDrop(rows, { workspaceId: 1, columnIndex: 0, windowIndex: 0, address: "1" }, { workspaceId: -99, workspaceName: "special:magic", kind: "newWorkspace", slot: 0 }),
+        null
+    );
+});
+
+test("escapes and rejects unsafe Lua strings, addresses, and workspace selectors", () => {
+    assert.equal(luaString('a"b\\c'), '"a\\"b\\\\c"');
+    assert.equal(luaString("line1\nline2"), null);
+    assert.equal(workspaceSelector({ id: 3, name: "3" }), "3");
+    assert.equal(workspaceSelector({ id: -1340, name: "special-project" }), "name:special-project");
+    assert.equal(workspaceSelector({ id: -99, name: "special:scratch" }), null);
+    assert.equal(workspaceSelector({ id: -1340, name: "bad\nname" }), null);
+
+    assert.equal(buildMoveLua({ type: "moveColumn", address: '12" }', workspaceId: 1, toTiledColumn: 1 }), null);
+    assert.equal(buildMoveLua({ type: "moveColumn", address: "1", workspaceId: 1, toTiledColumn: NaN }), null);
+    assert.equal(buildMoveLua({ type: "moveColumn", address: "1", workspaceId: 1, toTiledColumn: -1 }), null);
+    assert.equal(buildMoveLua({ type: "reorderInColumn", address: "1", workspaceId: 1, toWindow: -1 }), null);
+    assert.equal(buildMoveLua({ type: "moveWorkspace", address: "1", toWorkspaceId: 0, workspaceSelector: "0", targetTiledSlot: null }), null);
+    assert.equal(buildMoveLua({ type: "unknown", address: "1" }), null);
+
+    const namedLua = buildMoveLua({
+        type: "moveWorkspace",
+        address: "abc123",
+        fromWorkspaceId: 1,
+        toWorkspaceId: -1340,
+        workspaceSelector: 'name:ws" } --',
+        targetTiledSlot: null
+    });
+    assert.ok(namedLua.includes('workspace = "name:ws\\" } --"'));
+    assert.ok(namedLua.includes('window = "address:0xabc123"'));
+    assert.ok(namedLua.includes("override_cfg.scrolling = { wrap_swapcol = false }"));
+    assert.ok(namedLua.includes("pcall(function() hl.config(restore_cfg) end)"));
+    assert.ok(namedLua.includes('if not ok then error("error:" .. tostring(err)) end'));
+    assert.ok(namedLua.includes('if result ~= "ok" then error(result) end'));
+    assert.ok(namedLua.includes("orig_win_addr ~= target_addr"));
+    assert.ok(namedLua.includes("local orig_ws_id = orig_ws and orig_ws.id or nil"));
+    assert.ok(namedLua.includes("hl.dsp.cursor.move"));
+
+    const promoteLua = buildMoveLua({ type: "promoteAndMoveColumn", address: "a1", workspaceId: 1, toTiledColumn: 2 });
+    assert.ok(promoteLua.includes('hl.dispatch(hl.dsp.layout("promote"))'));
+    assert.ok(promoteLua.includes("hl.exec_scheduled_prop_refresh_immediately()"));
+    assert.ok(promoteLua.includes("move_col_to(ws, target_addr, 2)"));
+
+    const reorderLua = buildMoveLua({ type: "reorderInColumn", address: "a1", workspaceId: 1, toWindow: 0 });
+    assert.ok(reorderLua.includes("hl.dsp.window.swap({ direction = dir })"));
+
+    const crossInsertLua = buildMoveLua({
+        type: "moveWorkspace",
+        address: "a1",
+        fromWorkspaceId: 1,
+        toWorkspaceId: 3,
+        workspaceSelector: "3",
+        targetTiledSlot: 0
+    });
+    assert.ok(crossInsertLua.includes("move_col_to(dst_ws, target_addr, 0)"));
+    assert.ok(crossInsertLua.includes("local dst_ws = hl.get_workspace(3)"));
+});
+
+test("covers additional planDrop, monitor block, and selector edge cases", () => {
+    const blocks = parseMonitorBlocks("bad\n-1\tDP-2\tX\n2\t\tEmpty\nx\tDP-3\tY\n0\tHDMI-A-1\tHAX\r\n");
+    assert.deepEqual(plain(blocks), { "HDMI-A-1": 0 });
+    assert.equal(nextWorkspaceId("", null, [], [], blocks), 1);
+    assert.equal(nextWorkspaceId("DP-1", { id: 25 }, [{ id: 25 }], [], { "DP-1": 1 }), 11);
+
+    assert.equal(luaString("a\rb"), null);
+    assert.equal(luaString("a\0b"), null);
+    assert.equal(luaString("a\x1bb"), null);
+    assert.equal(luaString("a\x7fb"), null);
+    assert.equal(workspaceSelector({ id: -1, name: "" }), null);
+    assert.equal(workspaceSelector({ id: -1, name: "special" }), null);
+
+    const rows = workspaceRows([
+        window("0x1", 1, 0, 0),
+        window("0x2", 1, 500, 0),
+        window("0x3", 1, 1000, 0),
+        window("0x4", 2, 0, 0, { floating: true }),
+        window("0x5", 2, 100, 0),
+        window("0x6", 2, 900, 0),
+        window("0x7", 3, 0, 0),
+        window("0x8", 3, 0, 300),
+        window("0x9", 3, 0, 600),
+        window("0xa", 4, 0, 0, { grouped: ["0xa", "0xb"] })
+    ], 0, { id: 5, name: "5" }, { 1: "scrolling", 2: "scrolling", 3: "scrolling", 4: "dwindle", 5: "scrolling" });
+
+    // Right-to-left moveColumn and adjacent no-ops in middle column
+    assert.deepEqual(plain(planDrop(rows, { workspaceId: 1, columnIndex: 2, windowIndex: 0, address: "3" }, { workspaceId: 1, kind: "columnGap", slot: 0 })), {
+        type: "moveColumn",
+        address: "3",
+        workspaceId: 1,
+        fromTiledColumn: 2,
+        toTiledColumn: 0
+    });
+    assert.equal(planDrop(rows, { workspaceId: 1, columnIndex: 1, windowIndex: 0, address: "2" }, { workspaceId: 1, kind: "columnGap", slot: 1 }), null);
+    assert.equal(planDrop(rows, { workspaceId: 1, columnIndex: 1, windowIndex: 0, address: "2" }, { workspaceId: 1, kind: "columnGap", slot: 2 }), null);
+    assert.equal(planDrop(rows, { workspaceId: 1, columnIndex: 0, windowIndex: 0, address: "1" }, { workspaceId: 1, kind: "columnGap", slot: NaN }), null);
+
+    // Cross-workspace into scrolling row with leading floating column maps visual slot -> tiled slot
+    assert.deepEqual(plain(planDrop(rows, { workspaceId: 1, columnIndex: 0, windowIndex: 0, address: "1" }, { workspaceId: 2, kind: "columnGap", slot: 2 })), {
+        type: "moveWorkspace",
+        address: "1",
+        fromWorkspaceId: 1,
+        toWorkspaceId: 2,
+        workspaceSelector: "2",
+        targetTiledSlot: 1
+    });
+    // Cross-workspace into empty active workspace, non-scrolling workspace, and grouped tile into scrolling workspace
+    assert.deepEqual(plain(planDrop(rows, { workspaceId: 1, columnIndex: 0, windowIndex: 0, address: "1" }, { workspaceId: 5, kind: "workspace", slot: 0 })), {
+        type: "moveWorkspace",
+        address: "1",
+        fromWorkspaceId: 1,
+        toWorkspaceId: 5,
+        workspaceSelector: "5",
+        targetTiledSlot: null
+    });
+    assert.deepEqual(plain(planDrop(rows, { workspaceId: 1, columnIndex: 0, windowIndex: 0, address: "1" }, { workspaceId: 4, kind: "workspace", slot: -1 })), {
+        type: "moveWorkspace",
+        address: "1",
+        fromWorkspaceId: 1,
+        toWorkspaceId: 4,
+        workspaceSelector: "4",
+        targetTiledSlot: null
+    });
+    assert.deepEqual(plain(planDrop(rows, { workspaceId: 4, columnIndex: 0, windowIndex: 0, address: "a" }, { workspaceId: 2, kind: "columnGap", slot: 1 })), {
+        type: "moveWorkspace",
+        address: "a",
+        fromWorkspaceId: 4,
+        toWorkspaceId: 2,
+        workspaceSelector: "2",
+        targetTiledSlot: null
+    });
+
+    // Upward reorder in a 3-window stack
+    assert.deepEqual(plain(planDrop(rows, { workspaceId: 3, columnIndex: 0, windowIndex: 2, address: "9" }, { workspaceId: 3, kind: "stackGap", columnIndex: 0, slot: 0 })), {
+        type: "reorderInColumn",
+        address: "9",
+        workspaceId: 3,
+        columnIndex: 0,
+        fromWindow: 2,
+        toWindow: 0
+    });
+
+    // Single-column workspace cannot reorder
+    assert.equal(planDrop(rows, { workspaceId: 2, columnIndex: 1, windowIndex: 0, address: "5" }, { workspaceId: 2, kind: "columnGap", slot: 2 }), null);
 });

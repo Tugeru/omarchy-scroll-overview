@@ -34,9 +34,10 @@ You can toggle the overview from a terminal with `omarchy-shell shell toggle tug
 | Up / Down | Select a stacked window or move to the neighboring workspace row |
 | Super+1–9 / Super+0 | Select workspace 1–9 / workspace 10 if shown |
 | Enter or click a window | Go to the window |
-| Esc or the toggle hotkey | Close the overview |
+| Drag a window | Reorder it in its workspace, promote it out of a stack into its own column, or move it to another workspace (including a new workspace row at the bottom while dragging) |
+| Esc or the toggle hotkey | Cancel an active drag, or close the overview |
 
-You can pan long rows with a horizontal scroll or drag. The plugin shows populated regular workspaces on the focused monitor and includes its active workspace when empty. It takes still previews on demand and keeps them in memory until they leave view or the overview closes. Hyprland can decline a capture for windows outside the viewport or on inactive workspaces. Those windows still appear in order with an icon and title, and you can jump directly to them.
+You can pan long rows with a horizontal scroll or by dragging empty row space. Dragging a window past a short threshold picks it up instead; dropping it between columns in the same workspace keeps the order of the columns between the source and target, dragging a stacked window vertically inside its column reorders that stack, dragging a stacked window out to a gap promotes it into its own column, and dragging to another workspace creates a new column there at the dropped position. The plugin shows populated regular workspaces on the focused monitor and includes its active workspace when empty. It takes still previews on demand and keeps them in memory until they leave view or the overview closes. Hyprland can decline a capture for windows outside the viewport or on inactive workspaces. Those windows still appear in order with an icon and title, and you can jump directly to them.
 
 To open with icon tiles only, use `omarchy-shell shell toggle tugeru.scroll-overview '{"previews":false}'` as the command in your binding.
 

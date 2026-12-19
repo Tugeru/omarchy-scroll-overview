@@ -23,6 +23,10 @@ Item {
     property int monitorId: -1
     property string originWindow: ""
     property var clients: []
+    property var allWorkspaces: []
+    property var workspaceLayouts: ({})
+    property var monitorBlocks: ({})
+    property bool horizontalScrolling: true
     property var rows: []
     property int selectedRow: 0
     property int selectedColumn: 0
@@ -33,10 +37,45 @@ Item {
     property string pendingFocus: ""
     property bool opacityReady: false
     property var opacityStyle: Model.appearanceForWindowOpacity("")
+    property bool clientsLoaded: false
+    property bool workspacesLoaded: false
+    property int queryGeneration: 0
+    property var pendingRebuildTarget: null
+    property bool inFlightMove: false
+    property int moveGeneration: 0
+    property var pendingDrag: null
+    property bool dragActive: false
+    property real dragPointerX: 0
+    property real dragPointerY: 0
+    property real dragPressX: 0
+    property real dragPressY: 0
+    property real dragGrabX: 0
+    property real dragGrabY: 0
+    property var dragToplevel: null
+    property var activeDropPlan: null
+    property int dropRowIndex: -1
+    property int dropColumnSlot: -1
+    property int dropStackColumn: -1
+    property int dropStackSlot: -1
+    property bool deferredCloseRefresh: false
+
+    readonly property int newWorkspaceId: root.opened
+        ? Model.nextWorkspaceId(root.output?.name || "", root.originWorkspace, root.allWorkspaces, root.clients, root.monitorBlocks)
+        : 0
 
     Commons.Translations {
         id: strings
         directory: Qt.resolvedUrl("i18n")
+    }
+
+    FileView {
+        id: monitorBlocksFile
+        path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy/monitors/workspaces"
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: root.monitorBlocks = Model.parseMonitorBlocks(text())
+        onLoadFailed: root.monitorBlocks = ({})
     }
 
     function open(payload): void {
@@ -58,21 +97,37 @@ Item {
         } catch (_) {
             // The optional payload only controls previews.
         }
+        root.cancelDrag();
         root.clients = [];
+        root.allWorkspaces = [];
+        root.workspaceLayouts = ({});
+        root.horizontalScrolling = true;
         root.rows = [];
         root.readFailed = false;
         root.loading = true;
+        root.inFlightMove = false;
+        root.moveGeneration++;
+        root.deferredCloseRefresh = false;
         root.opacityReady = false;
         root.opened = true;
+        monitorBlocksFile.reload();
         opacityQuery.running = true;
-        windowQuery.running = true;
+        scrollingDirectionQuery.running = true;
+        root.refreshState(root.originWorkspace?.id, root.originWindow);
     }
 
     function close(): void {
         root.opened = false;
+        root.cancelDrag();
         opacityQuery.running = false;
+        scrollingDirectionQuery.running = false;
         windowQuery.running = false;
+        workspaceQuery.running = false;
+        root.queryGeneration++;
         refreshAfterClose.stop();
+        root.inFlightMove = false;
+        root.moveGeneration++;
+        root.deferredCloseRefresh = false;
     }
 
     function dismiss(): void {
@@ -81,10 +136,163 @@ Item {
             root.shell.hide(root.pluginId);
     }
 
+    function refreshState(workspaceId, address): void {
+        root.queryGeneration++;
+        const gen = root.queryGeneration;
+        root.pendingRebuildTarget = { workspaceId, address };
+        root.clientsLoaded = false;
+        root.workspacesLoaded = false;
+        windowQuery.running = false;
+        workspaceQuery.running = false;
+        windowQuery.generation = gen;
+        workspaceQuery.generation = gen;
+        windowQuery.running = true;
+        workspaceQuery.running = true;
+    }
+
+    function finishRefreshIfReady(): void {
+        if (!root.opened || !root.clientsLoaded || !root.workspacesLoaded)
+            return;
+        root.loading = false;
+        root.inFlightMove = false;
+        root.deferredCloseRefresh = false;
+        const target = root.pendingRebuildTarget || { workspaceId: root.originWorkspace?.id, address: root.originWindow };
+        root.pendingRebuildTarget = null;
+        if (root.readFailed)
+            root.rows = [];
+        else
+            root.rebuild(target.workspaceId, target.address);
+    }
+
     function rebuild(workspaceId, address): void {
-        root.rows = Model.workspaceRows(root.clients, root.monitorId, root.originWorkspace);
+        root.rows = Model.workspaceRows(root.clients, root.monitorId, root.originWorkspace, root.workspaceLayouts);
         const row = root.rows.findIndex(candidate => candidate.id === workspaceId);
         root.selectRow(Math.max(0, row), address);
+    }
+
+    function clearDropState(): void {
+        root.activeDropPlan = null;
+        root.dropRowIndex = -1;
+        root.dropColumnSlot = -1;
+        root.dropStackColumn = -1;
+        root.dropStackSlot = -1;
+    }
+
+    function cancelDrag(): void {
+        root.pendingDrag = null;
+        root.dragActive = false;
+        root.dragToplevel = null;
+        root.clearDropState();
+        if (root.deferredCloseRefresh && root.opened && !root.inFlightMove) {
+            root.deferredCloseRefresh = false;
+            refreshAfterClose.restart();
+        }
+    }
+
+    function rowItemAt(bodyX: real, bodyY: real): var {
+        const listPt = body.mapToItem(workspaceList, bodyX, bodyY);
+        if (listPt.x < 0 || listPt.x > workspaceList.width || listPt.y < 0 || listPt.y > workspaceList.height)
+            return null;
+        const contentPt = body.mapToItem(workspaceList.contentItem, bodyX, bodyY);
+        return workspaceList.itemAt(contentPt.x, contentPt.y);
+    }
+
+    function hitTestAt(bodyX: real, bodyY: real): var {
+        const rowItem = root.rowItemAt(bodyX, bodyY);
+        if (!rowItem || typeof rowItem.hitTest !== "function")
+            return null;
+        const rowPt = body.mapToItem(rowItem, bodyX, bodyY);
+        return rowItem.hitTest(rowPt.x, rowPt.y);
+    }
+
+    function hoveredRowItem(bodyX: real, bodyY: real): var {
+        const rowItem = root.rowItemAt(bodyX, bodyY);
+        return rowItem && typeof rowItem.dropTargetAt === "function" ? rowItem : null;
+    }
+
+    function ghostWidthFor(hit): real {
+        return hit ? Math.min(Commons.Style.space(280), Math.max(Commons.Style.space(120), hit.width)) : 0;
+    }
+
+    function ghostHeightFor(hit): real {
+        return hit ? Math.min(Commons.Style.space(180), Math.max(Commons.Style.space(76), hit.height)) : 0;
+    }
+
+    function updateDropTarget(): void {
+        if (!root.dragActive || !root.pendingDrag) {
+            root.clearDropState();
+            return;
+        }
+        const listPt = body.mapToItem(workspaceList, root.dragPointerX, root.dragPointerY);
+        if (listPt.x < 0 || listPt.x > workspaceList.width || listPt.y < 0 || listPt.y > workspaceList.height) {
+            root.clearDropState();
+            return;
+        }
+
+        if (root.newWorkspaceId > 0 && workspaceList.footerItem && workspaceList.footerItem.visible) {
+            const footerPt = body.mapToItem(workspaceList.footerItem, root.dragPointerX, root.dragPointerY);
+            if (footerPt.x >= 0 && footerPt.x <= workspaceList.footerItem.width
+                && footerPt.y >= Commons.Style.space(12) && footerPt.y <= workspaceList.footerItem.height) {
+                const target = {
+                    workspaceId: root.newWorkspaceId,
+                    workspaceName: String(root.newWorkspaceId),
+                    kind: "newWorkspace",
+                    slot: 0,
+                    columnIndex: -1
+                };
+                const plan = Model.planDrop(root.rows, root.pendingDrag, target);
+                if (plan) {
+                    root.activeDropPlan = plan;
+                    root.dropRowIndex = -2;
+                    root.dropColumnSlot = -1;
+                    root.dropStackColumn = -1;
+                    root.dropStackSlot = -1;
+                    return;
+                }
+            }
+        }
+
+        const rowItem = root.hoveredRowItem(root.dragPointerX, root.dragPointerY);
+        if (!rowItem) {
+            root.clearDropState();
+            return;
+        }
+        const rowPt = body.mapToItem(rowItem, root.dragPointerX, root.dragPointerY);
+        const target = rowItem.dropTargetAt(rowPt.x, rowPt.y, root.pendingDrag);
+        const plan = Model.planDrop(root.rows, root.pendingDrag, target);
+        if (!plan) {
+            root.clearDropState();
+            return;
+        }
+
+        root.activeDropPlan = plan;
+        root.dropRowIndex = rowItem.index;
+        root.dropColumnSlot = target.kind === "columnGap" ? target.slot : -1;
+        root.dropStackColumn = target.kind === "stackGap" ? target.columnIndex : -1;
+        root.dropStackSlot = target.kind === "stackGap" ? target.slot : -1;
+    }
+
+    function commitDrop(): void {
+        const plan = root.activeDropPlan;
+        const lua = plan ? Model.buildMoveLua(plan) : null;
+        if (!plan || !lua) {
+            root.cancelDrag();
+            return;
+        }
+        const sourceWorkspaceId = root.pendingDrag ? root.pendingDrag.workspaceId : root.originWorkspace?.id;
+        const targetWorkspaceId = plan.type === "moveWorkspace" ? plan.toWorkspaceId : plan.workspaceId;
+        root.inFlightMove = true;
+        root.moveGeneration++;
+        const gen = root.moveGeneration;
+        root.cancelDrag();
+        moveProcessComponent.createObject(root, {
+            command: ["hyprctl", "eval", lua],
+            generation: gen,
+            targetWorkspaceId,
+            targetAddress: plan.address,
+            fallbackWorkspaceId: sourceWorkspaceId,
+            fallbackAddress: plan.address
+        });
     }
 
     function selectRow(row, address): void {
@@ -126,7 +334,7 @@ Item {
     }
 
     function activate(): void {
-        if (root.loading || root.readFailed || root.pendingFocus)
+        if (root.loading || root.readFailed || root.pendingFocus || root.inFlightMove || root.dragActive)
             return;
         const row = root.rows[root.selectedRow];
         if (!row)
@@ -165,6 +373,7 @@ Item {
         function onRawEvent(event): void {
             if (event.name === "configreloaded") {
                 opacityQuery.running = true;
+                scrollingDirectionQuery.running = true;
                 return;
             }
             if (event.name !== "closewindow")
@@ -173,6 +382,13 @@ Item {
             if (!root.clients.some(client => Model.addressKey(client.address) === removed))
                 return;
             root.clients = root.clients.filter(client => Model.addressKey(client.address) !== removed);
+            if (root.pendingDrag?.address === removed) {
+                root.cancelDrag();
+            }
+            if (root.dragActive || root.pendingDrag || root.inFlightMove) {
+                root.deferredCloseRefresh = true;
+                return;
+            }
             refreshAfterClose.restart();
         }
     }
@@ -181,7 +397,55 @@ Item {
         id: refreshAfterClose
         interval: 100
         // Let a burst of closed windows settle before recreating any previews.
-        onTriggered: root.rebuild(root.rows[root.selectedRow]?.id, root.currentWindow()?.address)
+        onTriggered: {
+            if (root.dragActive || root.pendingDrag || root.inFlightMove) {
+                root.deferredCloseRefresh = true;
+                return;
+            }
+            root.rebuild(root.rows[root.selectedRow]?.id, root.currentWindow()?.address);
+        }
+    }
+
+    Timer {
+        id: autoScrollTimer
+        interval: 16
+        repeat: true
+        running: root.dragActive
+        onTriggered: {
+            if (!root.dragActive)
+                return;
+            let scrolled = false;
+            const listPt = body.mapToItem(workspaceList, root.dragPointerX, root.dragPointerY);
+            const zone = Commons.Style.space(48);
+            const maxStep = Commons.Style.space(14);
+            const minY = workspaceList.originY;
+            const maxY = Math.max(minY, minY + workspaceList.contentHeight - workspaceList.height);
+            if (listPt.x >= 0 && listPt.x <= workspaceList.width && maxY > minY) {
+                let deltaY = 0;
+                if (listPt.y < zone)
+                    deltaY = -Math.max(2, maxStep * (1 - Math.max(0, listPt.y) / zone));
+                else if (listPt.y > workspaceList.height - zone)
+                    deltaY = Math.max(2, maxStep * (1 - Math.max(0, workspaceList.height - listPt.y) / zone));
+                if (deltaY !== 0) {
+                    const nextY = Math.max(minY, Math.min(workspaceList.contentY + deltaY, maxY));
+                    if (Math.abs(nextY - workspaceList.contentY) >= 0.5) {
+                        workspaceList.contentY = nextY;
+                        scrolled = true;
+                    }
+                }
+            }
+
+            const rowItem = root.hoveredRowItem(root.dragPointerX, root.dragPointerY);
+            if (rowItem) {
+                const rowPt = body.mapToItem(rowItem, root.dragPointerX, root.dragPointerY);
+                const deltaX = rowItem.stripScrollDelta(rowPt.x);
+                if (deltaX !== 0 && rowItem.panBy(deltaX))
+                    scrolled = true;
+            }
+
+            if (scrolled)
+                root.updateDropTarget();
+        }
     }
 
     Connections {
@@ -208,13 +472,25 @@ Item {
     }
 
     Process {
+        id: scrollingDirectionQuery
+        command: ["hyprctl", "repl", 'return tostring(hl.get_config("scrolling.direction"))']
+        stdout: StdioCollector { id: scrollingDirectionOutput }
+        onExited: function (code, status): void {
+            if (!root.opened || code !== 0 || status !== 0)
+                return;
+            const dir = scrollingDirectionOutput.text.trim();
+            root.horizontalScrolling = dir !== "up" && dir !== "down";
+        }
+    }
+
+    Process {
         id: windowQuery
+        property int generation: 0
         command: ["hyprctl", "-j", "clients"]
         stdout: StdioCollector { id: windowOutput }
         onExited: function (code, status): void {
-            if (!root.opened)
+            if (!root.opened || generation !== root.queryGeneration)
                 return;
-            root.loading = false;
             try {
                 if (code !== 0 || status !== 0)
                     throw new Error("hyprctl failed");
@@ -222,9 +498,72 @@ Item {
                 if (!Array.isArray(result))
                     throw new Error("Unexpected client list");
                 root.clients = result;
-                root.rebuild(root.originWorkspace?.id, root.originWindow);
+                root.readFailed = false;
             } catch (_) {
                 root.readFailed = true;
+            }
+            root.clientsLoaded = true;
+            root.finishRefreshIfReady();
+        }
+    }
+
+    Process {
+        id: workspaceQuery
+        property int generation: 0
+        command: ["hyprctl", "-j", "workspaces"]
+        stdout: StdioCollector { id: workspaceOutput }
+        onExited: function (code, status): void {
+            if (!root.opened || generation !== root.queryGeneration)
+                return;
+            const layouts = {};
+            let list = [];
+            try {
+                if (code !== 0 || status !== 0)
+                    throw new Error("hyprctl workspaces failed");
+                const result = JSON.parse(workspaceOutput.text);
+                if (!Array.isArray(result))
+                    throw new Error("Unexpected workspace list");
+                list = result;
+                for (const ws of result) {
+                    if (Number.isInteger(ws?.id) && typeof ws.tiledLayout === "string")
+                        layouts[ws.id] = ws.tiledLayout;
+                }
+            } catch (_) {
+                // Keep empty layouts map so jumping still works while scrolling reorders fail closed.
+            }
+            root.allWorkspaces = list;
+            root.workspaceLayouts = layouts;
+            root.workspacesLoaded = true;
+            root.finishRefreshIfReady();
+        }
+    }
+
+    Component {
+        id: moveProcessComponent
+
+        Process {
+            id: oneShotMove
+            property int generation: 0
+            property var targetWorkspaceId: null
+            property string targetAddress: ""
+            property var fallbackWorkspaceId: null
+            property string fallbackAddress: ""
+            stdout: StdioCollector { id: moveOutput }
+            stderr: StdioCollector { id: moveError }
+            Component.onCompleted: running = true
+            onExited: function (code, status): void {
+                const output = moveOutput.text.trim();
+                const succeeded = code === 0 && status === 0 && output === "ok";
+                if (!succeeded)
+                    console.warn("Scroll Overview move failed:", code, output, moveError.text.trim());
+                if (root.opened && root.inFlightMove && oneShotMove.generation === root.moveGeneration) {
+                    body.forceActiveFocus();
+                    if (succeeded)
+                        root.refreshState(oneShotMove.targetWorkspaceId, oneShotMove.targetAddress);
+                    else
+                        root.refreshState(oneShotMove.fallbackWorkspaceId, oneShotMove.fallbackAddress);
+                }
+                oneShotMove.destroy();
             }
         }
     }
@@ -268,8 +607,19 @@ Item {
                 const modifiers = event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier);
                 const superOnly = modifiers === Qt.MetaModifier;
                 const key = event.key;
-                if (key === Qt.Key_Escape) root.dismiss();
-                else if (superOnly && key === Qt.Key_A) root.moveColumn(-1);
+                if (key === Qt.Key_Escape) {
+                    if (root.dragActive)
+                        root.cancelDrag();
+                    else
+                        root.dismiss();
+                    event.accepted = true;
+                    return;
+                }
+                if (root.dragActive || root.inFlightMove) {
+                    event.accepted = true;
+                    return;
+                }
+                if (superOnly && key === Qt.Key_A) root.moveColumn(-1);
                 else if (superOnly && key === Qt.Key_D) root.moveColumn(1);
                 else if (superOnly && key >= Qt.Key_0 && key <= Qt.Key_9) {
                     const id = Model.workspaceForDigit(key - Qt.Key_0);
@@ -305,6 +655,32 @@ Item {
                 boundsBehavior: Flickable.StopAtBounds
                 model: root.rows
 
+                footer: Item {
+                    width: workspaceList.width
+                    height: visible ? Commons.Style.space(100) : 0
+                    visible: root.dragActive && root.newWorkspaceId > 0
+
+                    Rectangle {
+                        anchors { fill: parent; topMargin: Commons.Style.space(12) }
+                        radius: Commons.Style.cornerRadius
+                        color: root.dropRowIndex === -2
+                            ? Commons.Util.alpha(Commons.Color.accent, 0.14)
+                            : Commons.Util.alpha(root.menuColors.background, root.opacityStyle.workspaceAlpha)
+                        border.color: root.dropRowIndex === -2 ? Commons.Color.accent : root.menuColors.border
+                        border.width: root.dropRowIndex === -2 ? 2 : 1
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: strings.t("newWorkspace").arg(Commons.I18n.formatNumber(Math.max(1, root.newWorkspaceId)))
+                            textFormat: Text.PlainText
+                            color: root.dropRowIndex === -2 ? Commons.Color.accent : root.menuColors.text
+                            font.family: root.fonts.menuFamily
+                            font.pixelSize: root.fonts.body
+                            font.bold: root.dropRowIndex === -2
+                        }
+                    }
+                }
+
                 delegate: WorkspaceRow {
                     id: workspaceRow
                     required property int index
@@ -321,11 +697,146 @@ Item {
                     workspaceLabel: strings.t("workspace").arg(modelData.id > 0
                         ? Commons.I18n.formatNumber(modelData.id) : modelData.name)
                     emptyLabel: strings.t("empty")
+                    dropHereLabel: strings.t("dropHere")
                     untitledLabel: strings.t("untitled")
-                    onChosen: function (column, window): void {
-                        root.select(workspaceRow.index, column, window);
-                        root.activate();
+                    dragActive: root.dragActive
+                    dragSourceAddress: root.dragActive && root.pendingDrag ? root.pendingDrag.address : ""
+                    horizontalScrolling: root.horizontalScrolling
+                    dropHighlight: root.dragActive && root.dropRowIndex === index
+                    dropColumnSlot: root.dragActive && root.dropRowIndex === index ? root.dropColumnSlot : -1
+                    dropStackColumn: root.dragActive && root.dropRowIndex === index ? root.dropStackColumn : -1
+                    dropStackSlot: root.dragActive && root.dropRowIndex === index ? root.dropStackSlot : -1
+                }
+            }
+
+            MouseArea {
+                id: dragInput
+                anchors.fill: workspaceList
+                z: 5
+                acceptedButtons: Qt.LeftButton
+                preventStealing: true
+
+                onPressed: function (mouse): void {
+                    if (!root.opened || root.loading || root.readFailed || root.inFlightMove) {
+                        mouse.accepted = false;
+                        return;
                     }
+                    const bodyPt = dragInput.mapToItem(body, mouse.x, mouse.y);
+                    const hit = root.hitTestAt(bodyPt.x, bodyPt.y);
+                    if (!hit) {
+                        mouse.accepted = false;
+                        return;
+                    }
+                    root.pendingDrag = hit;
+                    root.dragPressX = bodyPt.x;
+                    root.dragPressY = bodyPt.y;
+                    root.dragPointerX = bodyPt.x;
+                    root.dragPointerY = bodyPt.y;
+                    root.dragActive = false;
+                    root.dragToplevel = null;
+                    root.clearDropState();
+                    if (hit.kind === "tile") {
+                        root.dragGrabX = root.ghostWidthFor(hit) / 2;
+                        root.dragGrabY = root.ghostHeightFor(hit) / 2;
+                    }
+                    mouse.accepted = true;
+                }
+
+                onPositionChanged: function (mouse): void {
+                    if (!root.pendingDrag || root.pendingDrag.kind !== "tile")
+                        return;
+                    const bodyPt = dragInput.mapToItem(body, mouse.x, mouse.y);
+                    root.dragPointerX = bodyPt.x;
+                    root.dragPointerY = bodyPt.y;
+                    if (!root.dragActive) {
+                        if (Math.hypot(bodyPt.x - root.dragPressX, bodyPt.y - root.dragPressY) < Commons.Style.space(6))
+                            return;
+                        root.dragToplevel = Hyprland.toplevels.values.find(candidate =>
+                            Model.addressKey(candidate.address) === root.pendingDrag.address) ?? null;
+                        root.dragActive = true;
+                    }
+                    root.updateDropTarget();
+                }
+
+                onReleased: function (): void {
+                    const hit = root.pendingDrag;
+                    if (!hit)
+                        return;
+                    if (!root.dragActive) {
+                        root.cancelDrag();
+                        const rowIndex = root.rows.findIndex(row => row.id === hit.workspaceId);
+                        if (rowIndex >= 0) {
+                            root.select(rowIndex, hit.columnIndex || 0, hit.windowIndex || 0);
+                            root.activate();
+                        }
+                        return;
+                    }
+                    root.commitDrop();
+                }
+
+                onCanceled: root.cancelDrag()
+            }
+
+            Rectangle {
+                id: dragGhost
+                z: 20
+                visible: root.dragActive && !!root.pendingDrag && root.pendingDrag.kind === "tile"
+                width: visible ? root.ghostWidthFor(root.pendingDrag) : 0
+                height: visible ? root.ghostHeightFor(root.pendingDrag) : 0
+                x: Math.max(0, Math.min(body.width - width, root.dragPointerX - root.dragGrabX))
+                y: Math.max(workspaceList.y, Math.min(workspaceList.y + workspaceList.height - height, root.dragPointerY - root.dragGrabY))
+                color: root.menuColors.selectedBackground
+                radius: Commons.Style.cornerRadius
+                border.color: Commons.Color.accent
+                border.width: 2
+                clip: true
+                opacity: root.dragActive ? 0.8 : 0
+                scale: root.dragActive ? 1.03 : 1
+
+                Behavior on opacity {
+                    NumberAnimation { duration: Commons.Style.duration(120); easing.type: Easing.OutCubic }
+                }
+                Behavior on scale {
+                    NumberAnimation { duration: Commons.Style.duration(120); easing.type: Easing.OutCubic }
+                }
+
+                Item {
+                    id: ghostImageArea
+                    anchors { top: parent.top; bottom: ghostTitle.top; left: parent.left; right: parent.right; margins: 2 }
+                    clip: true
+
+                    Image {
+                        anchors.centerIn: parent
+                        width: Math.min(parent.width, parent.height, Commons.Style.space(32))
+                        height: width
+                        source: root.pendingDrag?.appIcon || ""
+                        fillMode: Image.PreserveAspectFit
+                        visible: !ghostPreview.hasContent
+                    }
+
+                    ScreencopyView {
+                        id: ghostPreview
+                        readonly property var liveToplevel: root.dragActive && root.previews && root.dragToplevel
+                            && Hyprland.toplevels.values.includes(root.dragToplevel)
+                            ? root.dragToplevel
+                            : null
+                        anchors.centerIn: parent
+                        constraintSize: Qt.size(Math.max(1, ghostImageArea.width), Math.max(1, ghostImageArea.height))
+                        captureSource: liveToplevel ? (liveToplevel.wayland ?? null) : null
+                        visible: hasContent
+                    }
+                }
+
+                Text {
+                    id: ghostTitle
+                    anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+                    anchors.margins: Commons.Style.space(6)
+                    text: root.pendingDrag ? (root.pendingDrag.title || root.pendingDrag.appId || strings.t("untitled")) : ""
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: root.menuColors.selectedText
+                    font.family: root.fonts.menuFamily
+                    font.pixelSize: root.fonts.caption
                 }
             }
 

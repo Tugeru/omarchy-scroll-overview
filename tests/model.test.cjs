@@ -12,18 +12,25 @@ const {
     workspaceForDigit,
     appearanceForWindowOpacity,
     parseMonitorBlocks,
+    resolveMonitorBlock,
+    workspaceIdForDigit,
+    digitForKeyEvent,
     nextWorkspaceId,
     luaString,
     workspaceSelector,
     columnInsertSlot,
     stackInsertSlot,
+    selectedSource,
     planDrop,
+    planKeyboardMoveHorizontal,
+    planKeyboardMoveToWorkspace,
     buildMoveLua
 } = vm.runInNewContext(
     code + `\n({
         addressKey, workspaceRows, selectionFor, workspaceForDigit, appearanceForWindowOpacity,
-        parseMonitorBlocks, nextWorkspaceId, luaString, workspaceSelector,
-        columnInsertSlot, stackInsertSlot, planDrop, buildMoveLua
+        parseMonitorBlocks, resolveMonitorBlock, workspaceIdForDigit, digitForKeyEvent, nextWorkspaceId,
+        luaString, workspaceSelector, columnInsertSlot, stackInsertSlot, selectedSource,
+        planDrop, planKeyboardMoveHorizontal, planKeyboardMoveToWorkspace, buildMoveLua
     })`
 );
 
@@ -405,4 +412,119 @@ test("covers additional planDrop, monitor block, and selector edge cases", () =>
 
     // Single-column workspace cannot reorder
     assert.equal(planDrop(rows, { workspaceId: 2, columnIndex: 1, windowIndex: 0, address: "5" }, { workspaceId: 2, kind: "columnGap", slot: 2 }), null);
+});
+
+test("maps monitor blocks and digit key events including Wayland scan codes and shifted symbols", () => {
+    const blocks = { "HDMI-A-1": 0, "DP-1": 1 };
+    assert.equal(resolveMonitorBlock("HDMI-A-1", { id: 1 }, blocks), 0);
+    assert.equal(resolveMonitorBlock("DP-1", { id: 3 }, blocks), 1);
+    assert.equal(resolveMonitorBlock("UNKNOWN", { id: 24 }, blocks), 2);
+    assert.equal(workspaceIdForDigit(1, "HDMI-A-1", { id: 1 }, blocks), 1);
+    assert.equal(workspaceIdForDigit(0, "HDMI-A-1", { id: 1 }, blocks), 10);
+    assert.equal(workspaceIdForDigit(3, "DP-1", { id: 11 }, blocks), 13);
+    assert.equal(workspaceIdForDigit(0, "DP-1", { id: 11 }, blocks), 20);
+    assert.equal(workspaceIdForDigit(10, "HDMI-A-1", { id: 1 }, blocks), 0);
+
+    // Physical top-row xkb keycodes 10..19 override layout keysyms
+    assert.equal(digitForKeyEvent(0xa7, 10), 1);
+    assert.equal(digitForKeyEvent(0x22, 18), 9);
+    assert.equal(digitForKeyEvent(0x3d, 19), 0);
+    // Unshifted digits and US shifted symbol fallbacks
+    assert.equal(digitForKeyEvent(0x35, 0), 5);
+    assert.equal(digitForKeyEvent(0x21, 0), 1);
+    assert.equal(digitForKeyEvent(0x40, 0), 2);
+    assert.equal(digitForKeyEvent(0x23, 0), 3);
+    assert.equal(digitForKeyEvent(0x24, 0), 4);
+    assert.equal(digitForKeyEvent(0x25, 0), 5);
+    assert.equal(digitForKeyEvent(0x5e, 0), 6);
+    assert.equal(digitForKeyEvent(0x26, 0), 7);
+    assert.equal(digitForKeyEvent(0x2a, 0), 8);
+    assert.equal(digitForKeyEvent(0x28, 0), 9);
+    assert.equal(digitForKeyEvent(0x29, 0), 0);
+    assert.equal(digitForKeyEvent(0x41, 0), -1);
+});
+
+test("plans keyboard horizontal moves (same workspace only, skipping floats, promoting stacks) and workspace transfers", () => {
+    const rows = workspaceRows([
+        window("0x1", 1, 0, 0),
+        window("0x9", 1, 50, 0, { floating: true }),
+        window("0x2", 1, 100, 0),
+        window("0x3", 1, 200, 0),
+        window("0x4", 2, 0, 0),
+        window("0x5", 2, 0, 300),
+        window("0x6", 2, 500, 0),
+        window("0x7", 3, 0, 0, { floating: true })
+    ], 0, { id: 4, name: "4" }, { 1: "scrolling", 2: "scrolling", 3: "dwindle", 4: "scrolling" });
+    const allWorkspaces = [
+        { id: 1, monitorID: 0 },
+        { id: 2, monitorID: 0 },
+        { id: 3, monitorID: 0 },
+        { id: 4, monitorID: 0 },
+        { id: 7, monitorID: 1 }
+    ];
+
+    // Row 0 visual columns: [1(tiled 0), 9(float), 2(tiled 1), 3(tiled 2)]
+    // Left/right edges clamp without changing workspace
+    assert.equal(planKeyboardMoveHorizontal(rows, 0, 0, 0, -1), null);
+    assert.equal(planKeyboardMoveHorizontal(rows, 0, 3, 0, 1), null);
+    assert.equal(planKeyboardMoveHorizontal(rows, 0, 0, 0, 2), null);
+    // Floating tile, empty row, and non-scrolling workspace cannot reorder horizontally
+    assert.equal(planKeyboardMoveHorizontal(rows, 0, 1, 0, 1), null);
+    assert.equal(planKeyboardMoveHorizontal(rows, 2, 0, 0, 1), null);
+    assert.equal(planKeyboardMoveHorizontal(rows, 3, 0, 0, -1), null);
+
+    // Moving right from col 0 skips floating col 1 and swaps with tiled col 1
+    assert.deepEqual(plain(planKeyboardMoveHorizontal(rows, 0, 0, 0, 1)), {
+        type: "moveColumn",
+        address: "1",
+        workspaceId: 1,
+        fromTiledColumn: 0,
+        toTiledColumn: 1
+    });
+    // Moving left from col 2 skips floating col 1 and swaps with tiled col 0
+    assert.deepEqual(plain(planKeyboardMoveHorizontal(rows, 0, 2, 0, -1)), {
+        type: "moveColumn",
+        address: "2",
+        workspaceId: 1,
+        fromTiledColumn: 1,
+        toTiledColumn: 0
+    });
+
+    // Stacked column on ws 2 promotes left (slot 0) or right (slot 1) within ws 2
+    assert.deepEqual(plain(planKeyboardMoveHorizontal(rows, 1, 0, 0, -1)), {
+        type: "promoteAndMoveColumn",
+        address: "4",
+        workspaceId: 2,
+        fromTiledColumn: 0,
+        toTiledColumn: 0
+    });
+    assert.deepEqual(plain(planKeyboardMoveHorizontal(rows, 1, 0, 0, 1)), {
+        type: "promoteAndMoveColumn",
+        address: "4",
+        workspaceId: 2,
+        fromTiledColumn: 0,
+        toTiledColumn: 1
+    });
+
+    // Super+Shift+digit transfers: existing, new, same-ws no-op, empty source, cross-monitor blocked
+    assert.deepEqual(plain(planKeyboardMoveToWorkspace(rows, allWorkspaces, 0, 0, 0, 0, 4)), {
+        type: "moveWorkspace",
+        address: "1",
+        fromWorkspaceId: 1,
+        toWorkspaceId: 4,
+        workspaceSelector: "4",
+        targetTiledSlot: null
+    });
+    assert.deepEqual(plain(planKeyboardMoveToWorkspace(rows, allWorkspaces, 0, 0, 0, 0, 6)), {
+        type: "moveWorkspace",
+        address: "1",
+        fromWorkspaceId: 1,
+        toWorkspaceId: 6,
+        workspaceSelector: "6",
+        targetTiledSlot: null
+    });
+    assert.equal(planKeyboardMoveToWorkspace(rows, allWorkspaces, 0, 0, 0, 0, 1), null);
+    assert.equal(planKeyboardMoveToWorkspace(rows, allWorkspaces, 0, 3, 0, 0, 2), null);
+    assert.equal(planKeyboardMoveToWorkspace(rows, allWorkspaces, 0, 0, 0, 0, 7), null);
+    assert.equal(selectedSource(rows, 3, 0, 0), null);
 });

@@ -98,15 +98,47 @@ function parseMonitorBlocks(text) {
     return blocks;
 }
 
-function nextWorkspaceId(monitorName, activeWorkspace, workspaces, clients, monitorBlocks) {
+function resolveMonitorBlock(monitorName, activeWorkspace, monitorBlocks) {
     const slots = 10;
-    let block = monitorBlocks && Object.prototype.hasOwnProperty.call(monitorBlocks, monitorName)
+    const block = monitorBlocks && Object.prototype.hasOwnProperty.call(monitorBlocks, monitorName)
         ? monitorBlocks[monitorName]
         : undefined;
-    if (!Number.isInteger(block) || block < 0) {
-        const activeId = activeWorkspace?.id;
-        block = Number.isInteger(activeId) && activeId > 0 ? Math.floor((activeId - 1) / slots) : 0;
-    }
+    if (Number.isInteger(block) && block >= 0)
+        return block;
+    const activeId = activeWorkspace?.id;
+    return Number.isInteger(activeId) && activeId > 0 ? Math.floor((activeId - 1) / slots) : 0;
+}
+
+function workspaceIdForDigit(digit, monitorName, activeWorkspace, monitorBlocks) {
+    if (!Number.isInteger(digit) || digit < 0 || digit > 9)
+        return 0;
+    return resolveMonitorBlock(monitorName, activeWorkspace, monitorBlocks) * 10 + workspaceForDigit(digit);
+}
+
+const SHIFTED_DIGIT_KEYS = {
+    0x21: 1, // !
+    0x40: 2, // @
+    0x23: 3, // #
+    0x24: 4, // $
+    0x25: 5, // %
+    0x5e: 6, // ^
+    0x26: 7, // &
+    0x2a: 8, // *
+    0x28: 9, // (
+    0x29: 0  // )
+};
+
+function digitForKeyEvent(key, nativeScanCode) {
+    if (Number.isInteger(nativeScanCode) && nativeScanCode >= 10 && nativeScanCode <= 19)
+        return nativeScanCode === 19 ? 0 : nativeScanCode - 9;
+    if (Number.isInteger(key) && key >= 0x30 && key <= 0x39)
+        return key - 0x30;
+    return Object.prototype.hasOwnProperty.call(SHIFTED_DIGIT_KEYS, key) ? SHIFTED_DIGIT_KEYS[key] : -1;
+}
+
+function nextWorkspaceId(monitorName, activeWorkspace, workspaces, clients, monitorBlocks) {
+    const slots = 10;
+    const block = resolveMonitorBlock(monitorName, activeWorkspace, monitorBlocks);
 
     const occupied = new Set();
     if (Number.isInteger(activeWorkspace?.id) && activeWorkspace.id > 0)
@@ -275,6 +307,69 @@ function planDrop(rows, source, target) {
         fromTiledColumn: fromTiled,
         toTiledColumn: toTiled
     };
+}
+
+function selectedSource(rows, rowIndex, columnIndex, windowIndex) {
+    if (!Array.isArray(rows))
+        return null;
+    const row = rows[rowIndex];
+    const column = row?.columns?.[columnIndex];
+    const win = column?.windows?.[windowIndex];
+    const address = addressKey(win?.address);
+    if (!row || !win || !address)
+        return null;
+    return {
+        workspaceId: row.id,
+        columnIndex,
+        windowIndex,
+        address,
+        floating: !!win.floating,
+        grouped: !!win.grouped
+    };
+}
+
+function planKeyboardMoveHorizontal(rows, rowIndex, columnIndex, windowIndex, delta) {
+    if (delta !== -1 && delta !== 1)
+        return null;
+    const source = selectedSource(rows, rowIndex, columnIndex, windowIndex);
+    if (!source)
+        return null;
+    const srcRow = rows[rowIndex];
+    const srcCol = srcRow.columns[columnIndex];
+    const srcWin = srcCol.windows[windowIndex];
+    if (srcWin.floating || srcWin.grouped || !isScrollingWorkspace(srcRow))
+        return null;
+
+    if (srcCol.windows.length > 1) {
+        const slot = delta < 0 ? columnIndex : columnIndex + 1;
+        return planDrop(rows, source, { workspaceId: srcRow.id, kind: "columnGap", slot });
+    }
+
+    let neighbor = columnIndex + delta;
+    while (neighbor >= 0 && neighbor < srcRow.columns.length && srcRow.columns[neighbor].floating)
+        neighbor += delta;
+    if (neighbor < 0 || neighbor >= srcRow.columns.length)
+        return null;
+    const slot = delta < 0 ? neighbor : neighbor + 1;
+    return planDrop(rows, source, { workspaceId: srcRow.id, kind: "columnGap", slot });
+}
+
+function planKeyboardMoveToWorkspace(rows, allWorkspaces, monitorId, rowIndex, columnIndex, windowIndex, targetWorkspaceId) {
+    const source = selectedSource(rows, rowIndex, columnIndex, windowIndex);
+    if (!source || !Number.isInteger(targetWorkspaceId) || targetWorkspaceId <= 0 || targetWorkspaceId === source.workspaceId)
+        return null;
+    const existing = Array.isArray(allWorkspaces)
+        ? allWorkspaces.find(workspace => workspace?.id === targetWorkspaceId)
+        : null;
+    if (existing && Number.isInteger(existing.monitorID) && existing.monitorID !== monitorId)
+        return null;
+    const hasRow = rows.some(row => row.id === targetWorkspaceId);
+    return planDrop(rows, source, {
+        workspaceId: targetWorkspaceId,
+        workspaceName: String(targetWorkspaceId),
+        kind: hasRow ? "workspace" : "newWorkspace",
+        slot: hasRow ? -1 : 0
+    });
 }
 
 function buildMoveLua(plan) {

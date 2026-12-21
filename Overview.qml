@@ -56,14 +56,16 @@ Item {
     property var dragToplevel: null
     property var activeDropPlan: null
     property int dropRowIndex: -1
+    property int dropWorkspaceId: 0
     property int dropColumnSlot: -1
     property int dropStackColumn: -1
     property int dropStackSlot: -1
     property bool deferredCloseRefresh: false
 
-    readonly property int newWorkspaceId: root.opened
-        ? Model.nextWorkspaceId(root.output?.name || "", root.originWorkspace, root.allWorkspaces, root.clients, root.monitorBlocks)
-        : 0
+    readonly property var workspaceDropTargets: root.dragActive
+        ? Model.workspaceDropTargets(root.rows, root.monitorId, root.output?.name || "", root.originWorkspace,
+            root.allWorkspaces, root.clients, root.monitorBlocks)
+        : null
 
     Commons.Translations {
         id: strings
@@ -180,6 +182,7 @@ Item {
     function clearDropState(): void {
         root.activeDropPlan = null;
         root.dropRowIndex = -1;
+        root.dropWorkspaceId = 0;
         root.dropColumnSlot = -1;
         root.dropStackColumn = -1;
         root.dropStackSlot = -1;
@@ -196,25 +199,28 @@ Item {
         }
     }
 
-    function rowItemAt(bodyX: real, bodyY: real): var {
-        const listPt = body.mapToItem(workspaceList, bodyX, bodyY);
-        if (listPt.x < 0 || listPt.x > workspaceList.width || listPt.y < 0 || listPt.y > workspaceList.height)
-            return null;
+    function containsPointer(item, bodyX: real, bodyY: real): bool {
+        return !!item && item.visible && item.contains(body.mapToItem(item, bodyX, bodyY));
+    }
+
+    function listItemAt(bodyX: real, bodyY: real): var {
         const contentPt = body.mapToItem(workspaceList.contentItem, bodyX, bodyY);
         return workspaceList.itemAt(contentPt.x, contentPt.y);
     }
 
+    function rowItemAt(bodyX: real, bodyY: real): var {
+        if (!root.containsPointer(workspaceList, bodyX, bodyY))
+            return null;
+        const rowItem = root.listItemAt(bodyX, bodyY)?.rowItem;
+        return root.containsPointer(rowItem, bodyX, bodyY) ? rowItem : null;
+    }
+
     function hitTestAt(bodyX: real, bodyY: real): var {
         const rowItem = root.rowItemAt(bodyX, bodyY);
-        if (!rowItem || typeof rowItem.hitTest !== "function")
+        if (!rowItem)
             return null;
         const rowPt = body.mapToItem(rowItem, bodyX, bodyY);
         return rowItem.hitTest(rowPt.x, rowPt.y);
-    }
-
-    function hoveredRowItem(bodyX: real, bodyY: real): var {
-        const rowItem = root.rowItemAt(bodyX, bodyY);
-        return rowItem && typeof rowItem.dropTargetAt === "function" ? rowItem : null;
     }
 
     function ghostWidthFor(hit): real {
@@ -226,46 +232,26 @@ Item {
     }
 
     function updateDropTarget(): void {
-        if (!root.dragActive || !root.pendingDrag) {
-            root.clearDropState();
-            return;
-        }
-        const listPt = body.mapToItem(workspaceList, root.dragPointerX, root.dragPointerY);
-        if (listPt.x < 0 || listPt.x > workspaceList.width || listPt.y < 0 || listPt.y > workspaceList.height) {
+        const x = root.dragPointerX;
+        const y = root.dragPointerY;
+        if (!root.dragActive || !root.pendingDrag || !root.containsPointer(workspaceList, x, y)) {
             root.clearDropState();
             return;
         }
 
-        if (root.newWorkspaceId > 0 && workspaceList.footerItem && workspaceList.footerItem.visible) {
-            const footerPt = body.mapToItem(workspaceList.footerItem, root.dragPointerX, root.dragPointerY);
-            if (footerPt.x >= 0 && footerPt.x <= workspaceList.footerItem.width
-                && footerPt.y >= Commons.Style.space(12) && footerPt.y <= workspaceList.footerItem.height) {
-                const target = {
-                    workspaceId: root.newWorkspaceId,
-                    workspaceName: String(root.newWorkspaceId),
-                    kind: "newWorkspace",
-                    slot: 0,
-                    columnIndex: -1
-                };
-                const plan = Model.planDrop(root.rows, root.pendingDrag, target);
-                if (plan) {
-                    root.activeDropPlan = plan;
-                    root.dropRowIndex = -2;
-                    root.dropColumnSlot = -1;
-                    root.dropStackColumn = -1;
-                    root.dropStackSlot = -1;
-                    return;
-                }
-            }
+        const entry = root.listItemAt(x, y);
+        const footerBox = workspaceList.footerItem?.dropBox;
+        const workspaceId = root.containsPointer(footerBox, x, y)
+            ? footerBox.workspaceId
+            : (entry?.dropWorkspaceAt(x, y) ?? 0);
+        const rowItem = entry?.rowItem;
+        let target = null;
+        if (workspaceId > 0) {
+            target = { workspaceId, kind: "newWorkspace" };
+        } else if (root.containsPointer(rowItem, x, y)) {
+            const rowPt = body.mapToItem(rowItem, x, y);
+            target = rowItem.dropTargetAt(rowPt.x, rowPt.y, root.pendingDrag);
         }
-
-        const rowItem = root.hoveredRowItem(root.dragPointerX, root.dragPointerY);
-        if (!rowItem) {
-            root.clearDropState();
-            return;
-        }
-        const rowPt = body.mapToItem(rowItem, root.dragPointerX, root.dragPointerY);
-        const target = rowItem.dropTargetAt(rowPt.x, rowPt.y, root.pendingDrag);
         const plan = Model.planDrop(root.rows, root.pendingDrag, target);
         if (!plan) {
             root.clearDropState();
@@ -273,7 +259,8 @@ Item {
         }
 
         root.activeDropPlan = plan;
-        root.dropRowIndex = rowItem.index;
+        root.dropWorkspaceId = workspaceId;
+        root.dropRowIndex = workspaceId > 0 ? -1 : entry.index;
         root.dropColumnSlot = target.kind === "columnGap" ? target.slot : -1;
         root.dropStackColumn = target.kind === "stackGap" ? target.columnIndex : -1;
         root.dropStackSlot = target.kind === "stackGap" ? target.slot : -1;
@@ -498,7 +485,7 @@ Item {
                 }
             }
 
-            const rowItem = root.hoveredRowItem(root.dragPointerX, root.dragPointerY);
+            const rowItem = root.rowItemAt(root.dragPointerX, root.dragPointerY);
             if (rowItem) {
                 const rowPt = body.mapToItem(rowItem, root.dragPointerX, root.dragPointerY);
                 const deltaX = rowItem.stripScrollDelta(rowPt.x);
@@ -632,6 +619,30 @@ Item {
         }
     }
 
+    component WorkspaceDropBox: Rectangle {
+        id: dropBox
+
+        required property int workspaceId
+        readonly property bool highlighted: root.dropWorkspaceId === workspaceId
+
+        height: Commons.Style.space(88)
+        radius: Commons.Style.cornerRadius
+        color: highlighted ? Commons.Util.alpha(Commons.Color.accent, 0.14)
+            : Commons.Util.alpha(root.menuColors.background, root.opacityStyle.workspaceAlpha)
+        border.color: highlighted ? Commons.Color.accent : root.menuColors.border
+        border.width: highlighted ? 2 : 1
+
+        Text {
+            anchors.centerIn: parent
+            text: strings.t("newWorkspace").arg(Commons.I18n.formatNumber(dropBox.workspaceId))
+            textFormat: Text.PlainText
+            color: dropBox.highlighted ? Commons.Color.accent : root.menuColors.text
+            font.family: root.fonts.menuFamily
+            font.pixelSize: root.fonts.body
+            font.bold: dropBox.highlighted
+        }
+    }
+
     Omarchy.OverlayWindow {
         id: panel
         shown: root.opened && root.opacityReady
@@ -732,56 +743,73 @@ Item {
                 model: root.rows
 
                 footer: Item {
+                    property alias dropBox: footerBox
+
                     width: workspaceList.width
-                    height: visible ? Commons.Style.space(100) : 0
-                    visible: root.dragActive && root.newWorkspaceId > 0
+                    height: visible ? footerBox.y + footerBox.height : 0
+                    visible: footerBox.workspaceId > 0
 
-                    Rectangle {
-                        anchors { fill: parent; topMargin: Commons.Style.space(12) }
-                        radius: Commons.Style.cornerRadius
-                        color: root.dropRowIndex === -2
-                            ? Commons.Util.alpha(Commons.Color.accent, 0.14)
-                            : Commons.Util.alpha(root.menuColors.background, root.opacityStyle.workspaceAlpha)
-                        border.color: root.dropRowIndex === -2 ? Commons.Color.accent : root.menuColors.border
-                        border.width: root.dropRowIndex === -2 ? 2 : 1
-
-                        Text {
-                            anchors.centerIn: parent
-                            text: strings.t("newWorkspace").arg(Commons.I18n.formatNumber(Math.max(1, root.newWorkspaceId)))
-                            textFormat: Text.PlainText
-                            color: root.dropRowIndex === -2 ? Commons.Color.accent : root.menuColors.text
-                            font.family: root.fonts.menuFamily
-                            font.pixelSize: root.fonts.body
-                            font.bold: root.dropRowIndex === -2
-                        }
+                    WorkspaceDropBox {
+                        id: footerBox
+                        width: workspaceList.width
+                        y: workspaceList.spacing
+                        workspaceId: root.workspaceDropTargets?.footerId ?? 0
                     }
                 }
 
-                delegate: WorkspaceRow {
-                    id: workspaceRow
+                delegate: Column {
+                    id: entry
                     required property int index
                     required property var modelData
+                    property alias rowItem: workspaceRow
 
                     width: workspaceList.width
-                    row: modelData
-                    activeWorkspace: modelData.id === root.originWorkspace?.id
-                    selectedColumn: root.selectedRow === index ? root.selectedColumn : -1
-                    selectedWindow: root.selectedWindow
-                    backgroundAlpha: root.opacityStyle.workspaceAlpha
-                    previewEnabled: root.opened && root.previews
-                        && y + height > workspaceList.contentY && y < workspaceList.contentY + workspaceList.height
-                    workspaceLabel: strings.t("workspace").arg(modelData.id > 0
-                        ? Commons.I18n.formatNumber(modelData.id) : modelData.name)
-                    emptyLabel: strings.t("empty")
-                    dropHereLabel: strings.t("dropHere")
-                    untitledLabel: strings.t("untitled")
-                    dragActive: root.dragActive
-                    dragSourceAddress: root.dragActive && root.pendingDrag ? root.pendingDrag.address : ""
-                    horizontalScrolling: root.horizontalScrolling
-                    dropHighlight: root.dragActive && root.dropRowIndex === index
-                    dropColumnSlot: root.dragActive && root.dropRowIndex === index ? root.dropColumnSlot : -1
-                    dropStackColumn: root.dragActive && root.dropRowIndex === index ? root.dropStackColumn : -1
-                    dropStackSlot: root.dragActive && root.dropRowIndex === index ? root.dropStackSlot : -1
+                    spacing: workspaceList.spacing
+
+                    function dropWorkspaceAt(x: real, y: real): int {
+                        for (let i = 0; i < dropBoxes.count; i++) {
+                            const box = dropBoxes.itemAt(i);
+                            if (root.containsPointer(box, x, y))
+                                return box.workspaceId;
+                        }
+                        return 0;
+                    }
+
+                    WorkspaceRow {
+                        id: workspaceRow
+                        readonly property real contentTop: entry.y + y
+
+                        width: entry.width
+                        row: entry.modelData
+                        activeWorkspace: row.id === root.originWorkspace?.id
+                        selectedColumn: root.selectedRow === entry.index ? root.selectedColumn : -1
+                        selectedWindow: root.selectedWindow
+                        backgroundAlpha: root.opacityStyle.workspaceAlpha
+                        previewEnabled: root.opened && root.previews && contentTop + height > workspaceList.contentY
+                            && contentTop < workspaceList.contentY + workspaceList.height
+                        workspaceLabel: strings.t("workspace").arg(row.id > 0 ? Commons.I18n.formatNumber(row.id) : row.name)
+                        emptyLabel: strings.t("empty")
+                        dropHereLabel: strings.t("dropHere")
+                        untitledLabel: strings.t("untitled")
+                        dragActive: root.dragActive
+                        dragSourceAddress: root.dragActive && root.pendingDrag ? root.pendingDrag.address : ""
+                        horizontalScrolling: root.horizontalScrolling
+                        dropHighlight: root.dragActive && root.dropRowIndex === entry.index
+                        dropColumnSlot: dropHighlight ? root.dropColumnSlot : -1
+                        dropStackColumn: dropHighlight ? root.dropStackColumn : -1
+                        dropStackSlot: dropHighlight ? root.dropStackSlot : -1
+                    }
+
+                    Repeater {
+                        id: dropBoxes
+                        model: root.workspaceDropTargets?.afterRow[entry.modelData.id] ?? []
+
+                        delegate: WorkspaceDropBox {
+                            required property int modelData
+                            width: entry.width
+                            workspaceId: modelData
+                        }
+                    }
                 }
             }
 
@@ -834,7 +862,7 @@ Item {
                     root.updateDropTarget();
                 }
 
-                onReleased: function (): void {
+                onReleased: function (mouse): void {
                     const hit = root.pendingDrag;
                     if (!hit)
                         return;
@@ -847,6 +875,10 @@ Item {
                         }
                         return;
                     }
+                    const bodyPt = dragInput.mapToItem(body, mouse.x, mouse.y);
+                    root.dragPointerX = bodyPt.x;
+                    root.dragPointerY = bodyPt.y;
+                    root.updateDropTarget();
                     root.commitDrop();
                 }
 

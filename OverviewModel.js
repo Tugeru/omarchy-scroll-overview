@@ -136,11 +136,11 @@ function digitForKeyEvent(key, nativeScanCode) {
     return Object.prototype.hasOwnProperty.call(SHIFTED_DIGIT_KEYS, key) ? SHIFTED_DIGIT_KEYS[key] : -1;
 }
 
-function nextWorkspaceId(monitorName, activeWorkspace, workspaces, clients, monitorBlocks) {
+function nextWorkspaceId(monitorName, activeWorkspace, workspaces, clients, monitorBlocks, excludedIds) {
     const slots = 10;
     const block = resolveMonitorBlock(monitorName, activeWorkspace, monitorBlocks);
 
-    const occupied = new Set();
+    const occupied = new Set(excludedIds);
     if (Number.isInteger(activeWorkspace?.id) && activeWorkspace.id > 0)
         occupied.add(activeWorkspace.id);
     for (const workspace of (workspaces || [])) {
@@ -158,6 +158,31 @@ function nextWorkspaceId(monitorName, activeWorkspace, workspaces, clients, moni
         if (!occupied.has(base + slot)) return base + slot;
     }
     return 0;
+}
+
+function workspaceDropTargets(rows, monitorId, monitorName, activeWorkspace, workspaces, clients, monitorBlocks) {
+    const base = resolveMonitorBlock(monitorName, activeWorkspace, monitorBlocks) * 10;
+    const blockRows = rows.filter(row => row.id > base && row.id <= base + 10);
+    const occupiedByClient = new Set(clients.map(client => client.workspace?.id));
+    const workspacesById = new Map(workspaces.map(workspace => [workspace.id, workspace]));
+    const afterRow = {};
+    const inlineIds = [];
+
+    for (let index = 1; index < blockRows.length; index++) {
+        const previousId = blockRows[index - 1].id;
+        const ids = [];
+        for (let id = previousId + 1; id < blockRows[index].id; id++) {
+            const workspace = workspacesById.get(id);
+            if (occupiedByClient.has(id) || (workspace && (workspace.monitorID !== monitorId || workspace.windows !== 0)))
+                continue;
+            ids.push(id);
+            inlineIds.push(id);
+        }
+        if (ids.length > 0)
+            afterRow[previousId] = ids;
+    }
+
+    return { afterRow, footerId: nextWorkspaceId(monitorName, activeWorkspace, workspaces, clients, monitorBlocks, inlineIds) };
 }
 
 function luaString(value) {

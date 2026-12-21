@@ -16,6 +16,7 @@ const {
     workspaceIdForDigit,
     digitForKeyEvent,
     nextWorkspaceId,
+    workspaceDropTargets,
     luaString,
     workspaceSelector,
     columnInsertSlot,
@@ -28,7 +29,7 @@ const {
 } = vm.runInNewContext(
     code + `\n({
         addressKey, workspaceRows, selectionFor, workspaceForDigit, appearanceForWindowOpacity,
-        parseMonitorBlocks, resolveMonitorBlock, workspaceIdForDigit, digitForKeyEvent, nextWorkspaceId,
+        parseMonitorBlocks, resolveMonitorBlock, workspaceIdForDigit, digitForKeyEvent, nextWorkspaceId, workspaceDropTargets,
         luaString, workspaceSelector, columnInsertSlot, stackInsertSlot, selectedSource,
         planDrop, planKeyboardMoveHorizontal, planKeyboardMoveToWorkspace, buildMoveLua
     })`
@@ -140,6 +141,46 @@ test("parses monitor blocks and picks the next free workspace ID in the monitor 
         0
     );
     assert.equal(nextWorkspaceId("UNKNOWN", { id: 21 }, [{ id: 21 }], [], {}), 22);
+});
+
+test("offers missing workspace IDs between real rows and keeps a distinct footer target", () => {
+    const clients = [window("1", 1, 0, 0), window("3", 3, 0, 0), window("5", 5, 0, 0), window("8", 8, 0, 0)];
+    const active = { id: 1, name: "1" };
+    const rows = workspaceRows(clients, 0, active);
+    const targets = workspaceDropTargets(rows, 0, "HDMI-A-1", active, [], clients, {});
+    assert.deepEqual(plain(targets), { afterRow: { 1: [2], 3: [4], 5: [6, 7] }, footerId: 9 });
+    assert.deepEqual(plain(planDrop(rows, selectedSource(rows, 1, 0, 0), {
+        workspaceId: targets.afterRow[3][0], kind: "newWorkspace"
+    })), {
+        type: "moveWorkspace", address: "3", fromWorkspaceId: 3, toWorkspaceId: 4,
+        workspaceSelector: "4", targetTiledSlot: null
+    });
+    assert.deepEqual(plain(workspaceDropTargets(rows.slice(1, 3), 0, "HDMI-A-1", active, [], clients, {})), {
+        afterRow: { 3: [4] }, footerId: 2
+    });
+    const endClients = [window("1", 1, 0, 0), window("a", 10, 0, 0)];
+    const endRows = workspaceRows(endClients, 0, active);
+    assert.deepEqual(plain(workspaceDropTargets(endRows, 0, "HDMI-A-1", active, [], endClients, {})), {
+        afterRow: { 1: [2, 3, 4, 5, 6, 7, 8, 9] }, footerId: 0
+    });
+});
+
+test("skips occupied or foreign gaps and accepts a known-empty workspace on this monitor", () => {
+    const clients = [
+        window("1", 11, 0, 0, { monitor: 1 }),
+        window("3", 13, 0, 0, { monitor: 1, hidden: true }),
+        window("6", 16, 0, 0, { monitor: 1 }),
+        window("a", 21, 0, 0, { monitor: 1 })
+    ];
+    const workspaces = [
+        { id: 12, monitorID: 1, windows: 0 },
+        { id: 14, monitorID: 0, windows: 0 },
+        { id: 15, monitorID: 1, windows: 1 }
+    ];
+    const active = { id: 17, name: "17" };
+    const rows = workspaceRows(clients, 1, active);
+    const targets = workspaceDropTargets(rows, 1, "DP-1", active, workspaces, clients, { "DP-1": 1 });
+    assert.deepEqual(plain(targets), { afterRow: { 11: [12] }, footerId: 18 });
 });
 
 test("plans same-workspace column insertion ignoring floating columns and no-op gaps", () => {

@@ -58,13 +58,23 @@ function workspaceRows(clients, monitorId, activeWorkspace, workspaceLayouts) {
 }
 
 function previewColumnSize(windows, scale, availableWidth, availableHeight, gap) {
-    if (!Array.isArray(windows) || windows.length === 0)
+    // Qt 6 passes nested arrays from Repeater modelData as V4Sequence rather than Array.
+    const count = windows && typeof windows !== "string" && Number.isInteger(windows.length) ? windows.length : 0;
+    if (count <= 0)
         return { width: 1, heights: [] };
-    const stackHeight = windows.reduce((height, window) => height + window.height, 0);
-    const columnWidth = Math.max(...windows.map(window => window.width));
-    const gapsHeight = gap * (windows.length - 1);
+    let stackHeight = 0;
+    let columnWidth = 0;
+    for (let i = 0; i < count; i++) {
+        stackHeight += windows[i].height;
+        if (windows[i].width > columnWidth)
+            columnWidth = windows[i].width;
+    }
+    const gapsHeight = gap * (count - 1);
     const zoom = Math.min(scale, availableWidth / columnWidth, Math.max(0, availableHeight - gapsHeight) / stackHeight);
-    return { width: Math.max(1, columnWidth * zoom), heights: windows.map(window => Math.max(1, window.height * zoom)) };
+    const heights = [];
+    for (let i = 0; i < count; i++)
+        heights.push(Math.max(1, windows[i].height * zoom));
+    return { width: Math.max(1, columnWidth * zoom), heights };
 }
 
 function isScrollingWorkspace(row) {

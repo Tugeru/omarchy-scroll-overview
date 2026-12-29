@@ -87,6 +87,15 @@ test("scales preview columns using window sizes and preserves uneven stacks", ()
         width: 960, heights: [540]
     });
     assert.deepEqual(plain(previewColumnSize([], 0.5, 1920, 540, 4)), { width: 1, heights: [] });
+    // Qt 6 passes nested JS arrays from Repeater modelData as V4Sequence (array-like, not Array.isArray).
+    const sequence = { length: 2, 0: stack.windows[0], 1: stack.windows[1] };
+    assert.equal(Array.isArray(sequence), false);
+    assert.deepEqual(plain(previewColumnSize(sequence, 0.5, 1280, 420, 4)), {
+        width: 384, heights: [312, 104]
+    });
+    assert.deepEqual(plain(previewColumnSize({ length: 0 }, 0.5, 1920, 540, 4)), { width: 1, heights: [] });
+    assert.deepEqual(plain(previewColumnSize(null, 0.5, 1920, 540, 4)), { width: 1, heights: [] });
+    assert.deepEqual(plain(previewColumnSize("abc", 0.5, 1920, 540, 4)), { width: 1, heights: [] });
 });
 
 test("keeps an empty active row plus populated regular workspaces on its monitor", () => {

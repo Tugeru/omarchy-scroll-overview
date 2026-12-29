@@ -5,10 +5,10 @@ checkout=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 shell_dir=${OMARCHY_PATH:-/usr/share/omarchy}/shell
 
 case "${1:-}" in
-    "") payload='{}' ;;
+    ""|--toggle) payload='{}' ;;
     --icons) payload='{"previews":false}' ;;
     --payload) payload=${2:-'{}'} ;;
-    *) printf 'Usage: %s [--icons]\n' "$0" >&2; exit 2 ;;
+    *) printf 'Usage: %s [--icons | --toggle]\n' "$0" >&2; exit 2 ;;
 esac
 
 if [[ ! -d "$shell_dir/Commons" || -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" || -z "${XDG_RUNTIME_DIR:-}" ]]; then
@@ -19,6 +19,11 @@ fi
 umask 077
 read -r runner_id _ < <(printf '%s\n' "$checkout" "$shell_dir" "${WAYLAND_DISPLAY:-}" | sha256sum)
 runner="$XDG_RUNTIME_DIR/scroll-overview/$runner_id"
+if [[ "${1:-}" == --toggle && -f "$runner/shell.qml" ]] &&
+    qs -p "$runner/shell.qml" kill >/dev/null 2>&1; then
+    exit 0
+fi
+
 mkdir -p -- "$runner"
 link_module() {
     if [[ "$(readlink -- "$runner/$2")" != "$1" ]]; then

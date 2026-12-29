@@ -59,6 +59,8 @@ From the checkout, run the following in an Omarchy terminal while a video or ano
 ./run-overview
 ```
 
+For a Hyprland test shortcut, bind the full path to `run-overview` with `--toggle` and keep `dont_inhibit = true` so the same key closes the overview.
+
 ## Verify a checkout
 
 ```sh

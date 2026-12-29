@@ -11,17 +11,24 @@ case "${1:-}" in
     *) printf 'Usage: %s [--icons | --toggle]\n' "$0" >&2; exit 2 ;;
 esac
 
+reusable=0
+if [[ "${1:-}" == --toggle ]]; then
+    reusable=1
+fi
+
 if [[ ! -d "$shell_dir/Commons" || -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" || -z "${XDG_RUNTIME_DIR:-}" ]]; then
     printf 'Run this from a terminal in an Omarchy Hyprland session.\n' >&2
     exit 1
 fi
 
 umask 077
-read -r runner_id _ < <(printf '%s\n' "$checkout" "$shell_dir" "${WAYLAND_DISPLAY:-}" | sha256sum)
+read -r runner_id _ < <(printf '%s\n' "$checkout" "$shell_dir" "${WAYLAND_DISPLAY:-}" "$reusable" | sha256sum)
 runner="$XDG_RUNTIME_DIR/scroll-overview/$runner_id"
-if [[ "${1:-}" == --toggle && -f "$runner/shell.qml" ]] &&
-    qs -p "$runner/shell.qml" kill >/dev/null 2>&1; then
-    exit 0
+if [[ "$reusable" == 1 && -f "$runner/shell.qml" ]]; then
+    reply=$(qs ipc -p "$runner/shell.qml" call -- scrollOverview toggle 2>/dev/null) || reply=
+    if [[ "$reply" == ok ]]; then
+        exit 0
+    fi
 fi
 
 mkdir -p -- "$runner"
@@ -37,42 +44,9 @@ link_module "$checkout" ScrollOverview
 
 config=$(mktemp -- "$runner/shell.XXXXXX")
 cat > "$config" <<'EOF'
-import QtQuick
-import Quickshell
-import Quickshell.Hyprland
 import "ScrollOverview" as Plugin
 
-ShellRoot {
-    id: runner
-    property bool launched: false
-    readonly property bool ready: Quickshell.screens.some(screen => screen.name === Hyprland.focusedMonitor?.name)
-
-    function launch(): void {
-        if (!ready || launched)
-            return;
-        launched = true;
-        overview.open(Quickshell.env("SCROLL_OVERVIEW_PAYLOAD"));
-    }
-
-    Component.onCompleted: Qt.callLater(launch)
-    onReadyChanged: Qt.callLater(launch)
-
-    Timer {
-        interval: 3000
-        running: !runner.launched
-        onTriggered: {
-            console.error("Scroll Overview could not find a focused Hyprland monitor.");
-            Qt.exit(1);
-        }
-    }
-
-    Plugin.Overview {
-        id: overview
-        shell: QtObject {
-            function hide(pluginId): void { Qt.quit(); }
-        }
-    }
-}
+Plugin.OverviewSession {}
 EOF
 
 if cmp -s -- "$config" "$runner/shell.qml"; then
@@ -82,5 +56,6 @@ else
 fi
 
 export SCROLL_OVERVIEW_PAYLOAD="$payload"
+export SCROLL_OVERVIEW_REUSABLE="$reusable"
 # Keep the Quickshell PID owned by the caller so closing the plugin closes its layer surface.
 exec qs --no-duplicate -p "$runner/shell.qml"

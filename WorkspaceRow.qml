@@ -280,8 +280,7 @@ Rectangle {
                     required property var modelData
                     readonly property int columnIndex: index
                     readonly property int tileCount: tiles.count
-                    readonly property bool canPreview: root.previewEnabled
-                        && windowRow.x + x + width > strip.contentX
+                    readonly property bool inViewport: windowRow.x + x + width > strip.contentX
                         && windowRow.x + x < strip.contentX + strip.width
                     readonly property var previewSize: Model.previewColumnSize(modelData.windows, root.previewScale,
                         strip.width, strip.height, spacing)
@@ -306,6 +305,10 @@ Rectangle {
                             readonly property bool isDragSource: root.dragActive
                                 && modelData.address === root.dragSourceAddress
                             readonly property real previewTop: strip.y + windowColumn.y + y
+                            readonly property bool inViewport: windowColumn.inViewport
+                                && previewTop + height > root.viewTop && previewTop < root.viewBottom
+                            readonly property var preview: previewLoader.item
+                            readonly property bool hasPreview: preview?.hasContent ?? false
                             readonly property string appIcon: {
                                 const entry = DesktopEntries.byId(modelData.appId);
                                 return Quickshell.iconPath(entry?.icon || modelData.appId || "application-x-executable",
@@ -333,28 +336,41 @@ Rectangle {
                                     anchors.centerIn: parent
                                     width: Math.min(parent.width, parent.height, Commons.Style.space(48))
                                     height: width
-                                    source: tile.appIcon
+                                    source: tile.inViewport ? tile.appIcon : ""
                                     fillMode: Image.PreserveAspectFit
-                                    visible: !preview.hasContent
+                                    visible: !tile.hasPreview
                                 }
 
-                                ScreencopyView {
-                                    id: preview
-                                    readonly property var toplevel: windowColumn.canPreview
-                                        && tile.previewTop + tile.height > root.viewTop && tile.previewTop < root.viewBottom
+                                Loader {
+                                    id: previewLoader
+                                    readonly property var toplevel: root.previewEnabled && tile.inViewport
                                         ? root.toplevelsByAddress.get(tile.modelData.address) : null
+                                    readonly property var handle: toplevel?.wayland ?? null
                                     anchors.centerIn: parent
-                                    constraintSize: Qt.size(imageArea.width, imageArea.height)
-                                    captureSource: toplevel?.wayland ?? null
-                                    live: true
-                                    visible: hasContent
+                                    active: !!handle
+
+                                    sourceComponent: ScreencopyView {
+                                        id: preview
+                                        constraintSize: Qt.size(imageArea.width, imageArea.height)
+                                        captureSource: previewLoader.handle
+                                        visible: hasContent
+
+                                        Timer {
+                                            // Hyprland waits for damage between frames. The timer caps
+                                            // how often a preview requests another full-size buffer.
+                                            interval: tile.selected ? 33 : root.activeWorkspace ? 67 : 125
+                                            repeat: true
+                                            running: preview.hasContent && !!preview.captureSource && !tile.isDragSource
+                                            onTriggered: preview.captureFrame()
+                                        }
+                                    }
                                 }
                             }
 
                             Rectangle {
                                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
                                 height: title.implicitHeight + 2 * Commons.Style.space(5)
-                                visible: parent.height >= height && (!preview.hasContent || hover.hovered)
+                                visible: parent.height >= height && (!tile.hasPreview || hover.hovered)
                                 color: Commons.Util.alpha(root.menuColors.background, 0.9)
 
                                 Text {

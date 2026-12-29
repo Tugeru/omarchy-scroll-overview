@@ -37,7 +37,6 @@ Item {
     property bool readFailed: false
     property bool previews: true
     property string pendingFocus: ""
-    property bool opacityReady: false
     property var opacityStyle: Model.appearanceForWindowOpacity("")
     property bool clientsLoaded: false
     property bool workspacesLoaded: false
@@ -112,12 +111,7 @@ Item {
             // The optional payload only controls previews.
         }
         root.cancelDrag();
-        root.clients = [];
-        root.allWorkspaces = [];
-        root.workspaceLayouts = ({});
-        root.workspaceLastWindows = ({});
         root.horizontalScrolling = true;
-        root.rows = [];
         root.readFailed = false;
         root.loading = true;
         root.inFlightMove = false;
@@ -125,7 +119,6 @@ Item {
         root.overlayKeyboardFocus = WlrKeyboardFocus.Exclusive;
         root.pendingMoveLaunch = null;
         root.deferredCloseRefresh = false;
-        root.opacityReady = false;
         root.opened = true;
         monitorBlocksFile.reload();
         opacityQuery.running = true;
@@ -148,6 +141,12 @@ Item {
         root.overlayKeyboardFocus = WlrKeyboardFocus.Exclusive;
         root.pendingMoveLaunch = null;
         root.deferredCloseRefresh = false;
+        root.rows = [];
+        root.clients = [];
+        root.allWorkspaces = [];
+        root.workspaceLayouts = ({});
+        root.workspaceLastWindows = ({});
+        root.pendingRebuildTarget = null;
     }
 
     function dismiss(): void {
@@ -158,14 +157,11 @@ Item {
 
     function refreshState(workspaceId, address): void {
         root.queryGeneration++;
-        const gen = root.queryGeneration;
         root.pendingRebuildTarget = { workspaceId, address };
         root.clientsLoaded = false;
         root.workspacesLoaded = false;
         windowQuery.running = false;
         workspaceQuery.running = false;
-        windowQuery.generation = gen;
-        workspaceQuery.generation = gen;
         windowQuery.running = true;
         workspaceQuery.running = true;
     }
@@ -532,16 +528,11 @@ Item {
 
     Process {
         id: opacityQuery
-        command: ["omarchy", "hyprland", "window", "transparency"]
+        command: ["omarchy-hyprland-window-transparency"]
         stdout: StdioCollector { id: opacityOutput }
         onExited: function (code, status): void {
             if (root.opened)
                 root.opacityStyle = Model.appearanceForWindowOpacity(code === 0 && status === 0 ? opacityOutput.text : "");
-        }
-        // This also fires when the command could not start.
-        onRunningChanged: {
-            if (!running && root.opened)
-                root.opacityReady = true;
         }
     }
 
@@ -562,6 +553,7 @@ Item {
         property int generation: 0
         command: ["hyprctl", "-j", "clients"]
         stdout: StdioCollector { id: windowOutput }
+        onStarted: generation = root.queryGeneration
         onExited: function (code, status): void {
             if (!root.opened || generation !== root.queryGeneration)
                 return;
@@ -586,6 +578,7 @@ Item {
         property int generation: 0
         command: ["hyprctl", "-j", "workspaces"]
         stdout: StdioCollector { id: workspaceOutput }
+        onStarted: generation = root.queryGeneration
         onExited: function (code, status): void {
             if (!root.opened || generation !== root.queryGeneration)
                 return;
@@ -674,7 +667,7 @@ Item {
 
     Omarchy.OverlayWindow {
         id: panel
-        shown: root.opened && root.opacityReady
+        shown: root.opened
         shownKeyboardFocus: root.overlayKeyboardFocus
         screen: root.output
         WlrLayershell.namespace: root.pluginId

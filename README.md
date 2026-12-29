@@ -61,6 +61,8 @@ From the checkout, run the following in an Omarchy terminal while a video or ano
 
 For a Hyprland test shortcut, bind the full path to `run-overview` with `--toggle` and keep `dont_inhibit = true` so the same key closes the overview.
 
+The shortcut keeps the isolated viewer ready for 45 seconds after closing. It releases the overlay and window captures immediately, then exits if you leave it idle. The selected preview updates up to 30 times per second, and surrounding previews update less often.
+
 ## Verify a checkout
 
 ```sh

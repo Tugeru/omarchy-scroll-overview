@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -eu
+
+checkout=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+shell_dir=${OMARCHY_PATH:-/usr/share/omarchy}/shell
+
+case "${1:-}" in
+    ""|--toggle) payload='{}' ;;
+    --icons) payload='{"previews":false}' ;;
+    --payload)
+        if [[ $# -lt 2 ]]; then
+            printf 'Usage: %s [--icons | --toggle | --payload JSON]\n' "$0" >&2; exit 2
+        fi
+        payload=$2
+        ;;
+    *) printf 'Usage: %s [--icons | --toggle | --payload JSON]\n' "$0" >&2; exit 2 ;;
+esac
+
+reusable=0
+if [[ "${1:-}" == --toggle ]]; then
+    reusable=1
+fi
+
+if [[ ! -d "$shell_dir/Commons" || -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" || -z "${XDG_RUNTIME_DIR:-}" ]]; then
+    printf 'Run this from a terminal in an Omarchy Hyprland session.\n' >&2
+    exit 1
+fi
+
+# Resolve to an absolute path: the module symlinks below live in the runtime
+# directory, so a relative OMARCHY_PATH would resolve against the wrong folder.
+shell_dir=$(cd -- "$shell_dir" && pwd -P)
+
+umask 077
+read -r runner_id _ < <(printf '%s\n' "$checkout" "$shell_dir" "${WAYLAND_DISPLAY:-}" "$reusable" | sha256sum)
+runner="$XDG_RUNTIME_DIR/scroll-overview/$runner_id"
+if [[ "$reusable" == 1 && -f "$runner/shell.qml" ]]; then
+    reply=$(qs ipc -p "$runner/shell.qml" call -- scrollOverview toggle 2>/dev/null) || reply=
+    if [[ "$reply" == ok ]]; then
+        exit 0
+    fi
+fi
+
+mkdir -p -- "$runner"
+link_module() {
+    if [[ "$(readlink -- "$runner/$2")" != "$1" ]]; then
+        ln -sfn -- "$1" "$runner/$2"
+    fi
+}
+link_module "$shell_dir/Commons" Commons
+link_module "$shell_dir/Ui" Ui
+link_module "$shell_dir/services" services
+link_module "$checkout" ScrollOverview
+
+config=$(mktemp -- "$runner/shell.XXXXXX")
+cat > "$config" <<'EOF'
+import "ScrollOverview" as Plugin
+
+Plugin.OverviewSession {}
+EOF
+
+if cmp -s -- "$config" "$runner/shell.qml"; then
+    rm -- "$config"
+else
+    mv -f -- "$config" "$runner/shell.qml"
+fi
+
+export SCROLL_OVERVIEW_PAYLOAD="$payload"
+export SCROLL_OVERVIEW_REUSABLE="$reusable"
+# Keep the Quickshell PID owned by the caller so closing the plugin closes its layer surface.
+exec qs --no-duplicate -p "$runner/shell.qml"

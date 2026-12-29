@@ -1,5 +1,4 @@
 {
-  "title": "Scroll Overview",
   "workspace": "Workspace %1",
   "empty": "This workspace is empty",
   "dropHere": "Drop to move here",
@@ -8,5 +7,5 @@
   "loading": "Reading workspaces…",
   "unavailable": "Could not read Hyprland windows",
   "untitled": "Untitled window",
-  "controls": "← ↑ ↓ → / Super+A/D Navigate   ·   Super+Shift+A/D Reorder   ·   Super+0–9 Workspaces   ·   Super+Shift+0–9 Send   ·   Enter Open   ·   Drag Move   ·   Esc Close"
+  "controls": "Scroll Workspaces   ·   Shift+Scroll Columns   ·   Arrow Keys Navigate   ·   Super+0–9 Workspace   ·   Super+Shift+A/D Reorder   ·   Super+Shift+0–9 Send   ·   Enter Open   ·   Drag Move   ·   Esc Close"
 }

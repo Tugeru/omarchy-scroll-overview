@@ -8,6 +8,7 @@ const code = readFileSync(path.join(__dirname, "../OverviewModel.js"), "utf8");
 const {
     addressKey,
     workspaceRows,
+    previewColumnSize,
     selectionFor,
     workspaceForDigit,
     appearanceForWindowOpacity,
@@ -28,7 +29,7 @@ const {
     buildMoveLua
 } = vm.runInNewContext(
     code + `\n({
-        addressKey, workspaceRows, selectionFor, workspaceForDigit, appearanceForWindowOpacity,
+        addressKey, workspaceRows, previewColumnSize, selectionFor, workspaceForDigit, appearanceForWindowOpacity,
         parseMonitorBlocks, resolveMonitorBlock, workspaceIdForDigit, digitForKeyEvent, nextWorkspaceId, workspaceDropTargets,
         luaString, workspaceSelector, columnInsertSlot, stackInsertSlot, selectedSource,
         planDrop, planKeyboardMoveHorizontal, planKeyboardMoveToWorkspace, buildMoveLua
@@ -67,6 +68,34 @@ test("retains offscreen columns, stacked windows, and floating tiles", () => {
     assert.equal(selectionFor(row, "2").column, 0);
     assert.equal(selectionFor(row, "2").window, 1);
     assert.equal(selectionFor(row, "1").column, 3);
+});
+
+test("scales preview columns using window sizes and preserves uneven stacks", () => {
+    const [row] = workspaceRows([
+        window("a", 1, 0, 0, { size: [960, 780] }),
+        window("b", 1, 0, 788, { size: [960, 260] }),
+        window("c", 1, 970, 0, { size: [1920, 1080] })
+    ], 0, { id: 1, name: "1" });
+    const [stack, wide] = row.columns;
+    assert.deepEqual(plain(previewColumnSize(stack.windows, 0.5, 1280, 420, 4)), {
+        width: 384, heights: [312, 104]
+    });
+    assert.deepEqual(plain(previewColumnSize(wide.windows, 0.5, 640, 420, 4)), {
+        width: 640, heights: [360]
+    });
+    assert.deepEqual(plain(previewColumnSize(wide.windows, 0.5, 1920, 540, 4)), {
+        width: 960, heights: [540]
+    });
+    assert.deepEqual(plain(previewColumnSize([], 0.5, 1920, 540, 4)), { width: 1, heights: [] });
+    // Qt 6 passes nested JS arrays from Repeater modelData as V4Sequence (array-like, not Array.isArray).
+    const sequence = { length: 2, 0: stack.windows[0], 1: stack.windows[1] };
+    assert.equal(Array.isArray(sequence), false);
+    assert.deepEqual(plain(previewColumnSize(sequence, 0.5, 1280, 420, 4)), {
+        width: 384, heights: [312, 104]
+    });
+    assert.deepEqual(plain(previewColumnSize({ length: 0 }, 0.5, 1920, 540, 4)), { width: 1, heights: [] });
+    assert.deepEqual(plain(previewColumnSize(null, 0.5, 1920, 540, 4)), { width: 1, heights: [] });
+    assert.deepEqual(plain(previewColumnSize("abc", 0.5, 1920, 540, 4)), { width: 1, heights: [] });
 });
 
 test("keeps an empty active row plus populated regular workspaces on its monitor", () => {

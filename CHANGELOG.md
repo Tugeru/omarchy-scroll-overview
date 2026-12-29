@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Live window previews in the overview. The active workspace opens centered, and scrolling moves between workspaces without shrinking the previews.
+- A reusable viewer for the `run-overview --toggle` shortcut. It reopens in about 90 ms instead of about 395 ms, releases captures when closed, and exits after 45 seconds idle.
+
+### Fixed
+
+- The workspace scrollbar can be dragged where a window tile reaches the right edge.
+- `run-overview` resolves a relative `OMARCHY_PATH` before creating its module symlinks.
+- The overview waits for the window opacity setting instead of briefly showing the default transparent style on open.
+
 ## [0.2.0] - 2026-12-21
 
 ### Added

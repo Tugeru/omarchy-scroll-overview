@@ -22,15 +22,14 @@ function workspaceRows(clients, monitorId, activeWorkspace, workspaceLayouts) {
 
         if (!workspaces.has(workspace.id))
             workspaces.set(workspace.id, { id: workspace.id, name: workspace.name, windows: [] });
-        const width = client.size?.[0] || 1;
-        const height = client.size?.[1] || 1;
         workspaces.get(workspace.id).windows.push({
             address,
             title: String(client.title || "").slice(0, 512),
             appId: String(client.class || "").slice(0, 256),
             x: client.at?.[0] || 0,
             y: client.at?.[1] || 0,
-            ratio: width / height,
+            width: Math.max(1, client.size?.[0] || 1),
+            height: Math.max(1, client.size?.[1] || 1),
             floating: !!client.floating,
             grouped: Array.isArray(client.grouped) && client.grouped.length > 0
         });
@@ -56,6 +55,26 @@ function workspaceRows(clients, monitorId, activeWorkspace, workspaceLayouts) {
         const tiledLayout = typeof layouts[workspace.id] === "string" ? layouts[workspace.id] : "";
         return { id: workspace.id, name: workspace.name, tiledLayout, columns };
     });
+}
+
+function previewColumnSize(windows, scale, availableWidth, availableHeight, gap) {
+    // Qt 6 passes nested arrays from Repeater modelData as V4Sequence rather than Array.
+    const count = windows && typeof windows !== "string" && Number.isInteger(windows.length) ? windows.length : 0;
+    if (count <= 0)
+        return { width: 1, heights: [] };
+    let stackHeight = 0;
+    let columnWidth = 0;
+    for (let i = 0; i < count; i++) {
+        stackHeight += windows[i].height;
+        if (windows[i].width > columnWidth)
+            columnWidth = windows[i].width;
+    }
+    const gapsHeight = gap * (count - 1);
+    const zoom = Math.min(scale, availableWidth / columnWidth, Math.max(0, availableHeight - gapsHeight) / stackHeight);
+    const heights = [];
+    for (let i = 0; i < count; i++)
+        heights.push(Math.max(1, windows[i].height * zoom));
+    return { width: Math.max(1, columnWidth * zoom), heights };
 }
 
 function isScrollingWorkspace(row) {

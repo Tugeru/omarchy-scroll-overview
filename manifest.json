@@ -7,5 +7,5 @@
   "description": "Zoom out into a keyboard-first overview of Hyprland scrolling workspaces.",
   "license": "MIT",
   "kinds": ["overlay"],
-  "entryPoints": { "overlay": "Overview.qml" }
+  "entryPoints": { "overlay": "Launcher.qml" }
 }

@@ -43,7 +43,7 @@ The overview opens centered on the active workspace. Scroll up or down to browse
 
 Dragging a window past a short threshold picks it up. Drop between columns to reorder, drag vertically inside a stack to reorder its windows, or drag a stacked window out to promote it into a new column. Drop onto another workspace to move the window there.
 
-The plugin shows populated regular workspaces on the focused monitor and includes its active workspace when empty. It streams the windows visible in the overview and releases their capture when they scroll out of view or the overview closes. Video plays in the preview as long as Hyprland and the app are delivering new frames. If capture is unavailable, for example when a window is fully off-screen in the compositor, its icon and title remain available for navigation.
+The plugin shows populated regular workspaces on the focused monitor and includes its active workspace when empty. It streams the windows visible in the overview and releases their capture when they scroll out of view or the overview closes. Video plays in the preview as long as Hyprland and the app are delivering new frames. If capture is unavailable, for example when a window is fully off-screen in the compositor, its icon and title remain available for navigation. A separate Quickshell process hosts the overview so a Hyprland capture disconnect closes only the overview.
 
 While dragging, drop boxes appear for empty numbered workspaces between visible rows and for the first remaining free workspace at the bottom.
 
@@ -56,7 +56,7 @@ Scroll Overview follows **Appearance → Windows → Window Opacity**. Opaque hi
 From the checkout, run the following in an Omarchy terminal while a video or another animated window is open. This launches the checkout in a separate Quickshell instance and exits when you dismiss it. Pass `--icons` to try the fallback layout.
 
 ```sh
-./tests/preview.sh
+./run-overview
 ```
 
 ## Verify a checkout

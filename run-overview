@@ -1,25 +1,37 @@
 #!/usr/bin/env bash
 set -eu
 
-checkout=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+checkout=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 shell_dir=${OMARCHY_PATH:-/usr/share/omarchy}/shell
 
 case "${1:-}" in
     "") payload='{}' ;;
     --icons) payload='{"previews":false}' ;;
+    --payload) payload=${2:-'{}'} ;;
     *) printf 'Usage: %s [--icons]\n' "$0" >&2; exit 2 ;;
 esac
 
-if [[ ! -d "$shell_dir/Commons" || -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+if [[ ! -d "$shell_dir/Commons" || -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" || -z "${XDG_RUNTIME_DIR:-}" ]]; then
     printf 'Run this from a terminal in an Omarchy Hyprland session.\n' >&2
     exit 1
 fi
 
-runner=$(mktemp -d)
-trap 'rm -rf -- "$runner"' EXIT
-ln -s -- "$shell_dir/Commons" "$shell_dir/Ui" "$shell_dir/services" "$runner/"
-ln -s -- "$checkout" "$runner/ScrollOverview"
-cat > "$runner/shell.qml" <<'EOF'
+umask 077
+read -r runner_id _ < <(printf '%s\n' "$checkout" "$shell_dir" "${WAYLAND_DISPLAY:-}" | sha256sum)
+runner="$XDG_RUNTIME_DIR/scroll-overview/$runner_id"
+mkdir -p -- "$runner"
+link_module() {
+    if [[ "$(readlink -- "$runner/$2")" != "$1" ]]; then
+        ln -sfn -- "$1" "$runner/$2"
+    fi
+}
+link_module "$shell_dir/Commons" Commons
+link_module "$shell_dir/Ui" Ui
+link_module "$shell_dir/services" services
+link_module "$checkout" ScrollOverview
+
+config=$(mktemp -- "$runner/shell.XXXXXX")
+cat > "$config" <<'EOF'
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
@@ -58,4 +70,12 @@ ShellRoot {
 }
 EOF
 
-SCROLL_OVERVIEW_PAYLOAD="$payload" qs -p "$runner/shell.qml"
+if cmp -s -- "$config" "$runner/shell.qml"; then
+    rm -- "$config"
+else
+    mv -f -- "$config" "$runner/shell.qml"
+fi
+
+export SCROLL_OVERVIEW_PAYLOAD="$payload"
+# Keep the Quickshell PID owned by the caller so closing the plugin closes its layer surface.
+exec qs --no-duplicate -p "$runner/shell.qml"

@@ -1,6 +1,6 @@
 # Scroll Overview
 
-A keyboard-first overview for Omarchy’s Hyprland **scrolling** layout. Zoom out to see your workspaces and jump directly to a window, including windows beyond the desktop viewport.
+A keyboard-first overview for Omarchy’s Hyprland **scrolling** layout. Browse live window previews in a vertical stack of workspaces and jump directly to a window, including windows beyond the desktop viewport.
 
 I built Scroll Overview because I wanted Niri’s zoomed-out workspace view for my Omarchy setup and couldn’t find it among the built-in tools. [Niri Overview](https://niri-wm.github.io/niri/Overview.html)
 
@@ -39,13 +39,25 @@ You can toggle the overview from a terminal with `omarchy-shell shell toggle tug
 | Drag a window | Reorder it in its workspace, promote it out of a stack into its own column, or move it to another workspace by dropping onto a row or drop box |
 | Esc or the toggle hotkey | Cancel an active drag, or close the overview |
 
-You can pan long rows with a horizontal scroll or by dragging empty row space. Dragging a window past a short threshold picks it up instead; dropping it between columns in the same workspace keeps the order of the columns between the source and target, dragging a stacked window vertically inside its column reorders that stack, dragging a stacked window out to a gap promotes it into its own column, and dragging to another workspace creates a new column there at the dropped position. The plugin shows populated regular workspaces on the focused monitor and includes its active workspace when empty. It takes still previews on demand and keeps them in memory until they leave view or the overview closes. Hyprland can decline a capture for windows outside the viewport or on inactive workspaces. Those windows still appear in order with an icon and title, and you can jump directly to them.
+The overview opens centered on the active workspace. Scroll up or down to browse workspace rows. The previews stay the same size as more workspaces open. Use horizontal scrolling, Shift+wheel, or drag empty row space to pan a long row. Previews follow the dimensions of the original windows, including uneven stacks.
+
+Dragging a window past a short threshold picks it up. Drop between columns to reorder, drag vertically inside a stack to reorder its windows, or drag a stacked window out to promote it into a new column. Drop onto another workspace to move the window there.
+
+The plugin shows populated regular workspaces on the focused monitor and includes its active workspace when empty. It streams the windows visible in the overview and releases their capture when they scroll out of view or the overview closes. Video plays in the preview as long as Hyprland and the app are delivering new frames. If capture is unavailable, for example when a window is fully off-screen in the compositor, its icon and title remain available for navigation.
 
 While dragging, drop boxes appear for empty numbered workspaces between visible rows and for the first remaining free workspace at the bottom.
 
 To open with icon tiles only, use `omarchy-shell shell toggle tugeru.scroll-overview '{"previews":false}'` as the command in your binding.
 
 Scroll Overview follows **Appearance → Windows → Window Opacity**. Opaque hides the desktop behind the overview, Transparent shows it through a tint, and Glassy adds blur when enabled by Hyprland. The overview reads the preset when opened and updates if Hyprland reloads while it is open.
+
+## Try a local checkout
+
+From the checkout, run the following in an Omarchy terminal while a video or another animated window is open. This launches the checkout in a separate Quickshell instance and exits when you dismiss it. Pass `--icons` to try the fallback layout.
+
+```sh
+./tests/preview.sh
+```
 
 ## Verify a checkout
 

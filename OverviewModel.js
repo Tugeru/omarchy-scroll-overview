@@ -22,15 +22,14 @@ function workspaceRows(clients, monitorId, activeWorkspace, workspaceLayouts) {
 
         if (!workspaces.has(workspace.id))
             workspaces.set(workspace.id, { id: workspace.id, name: workspace.name, windows: [] });
-        const width = client.size?.[0] || 1;
-        const height = client.size?.[1] || 1;
         workspaces.get(workspace.id).windows.push({
             address,
             title: String(client.title || "").slice(0, 512),
             appId: String(client.class || "").slice(0, 256),
             x: client.at?.[0] || 0,
             y: client.at?.[1] || 0,
-            ratio: width / height,
+            width: Math.max(1, client.size?.[0] || 1),
+            height: Math.max(1, client.size?.[1] || 1),
             floating: !!client.floating,
             grouped: Array.isArray(client.grouped) && client.grouped.length > 0
         });
@@ -56,6 +55,14 @@ function workspaceRows(clients, monitorId, activeWorkspace, workspaceLayouts) {
         const tiledLayout = typeof layouts[workspace.id] === "string" ? layouts[workspace.id] : "";
         return { id: workspace.id, name: workspace.name, tiledLayout, columns };
     });
+}
+
+function previewColumnSize(windows, scale, availableWidth, availableHeight, gap) {
+    const stackHeight = windows.reduce((height, window) => height + window.height, 0);
+    const columnWidth = Math.max(...windows.map(window => window.width));
+    const gapsHeight = gap * (windows.length - 1);
+    const zoom = Math.min(scale, availableWidth / columnWidth, Math.max(0, availableHeight - gapsHeight) / stackHeight);
+    return { width: Math.max(1, columnWidth * zoom), heights: windows.map(window => Math.max(1, window.height * zoom)) };
 }
 
 function isScrollingWorkspace(row) {

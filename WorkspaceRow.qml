@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
-import Quickshell.Hyprland
 import Quickshell.Wayland
 import qs.Commons as Commons
 import "OverviewModel.js" as Model
@@ -17,8 +16,13 @@ Rectangle {
     required property bool activeWorkspace
     required property int selectedColumn
     required property int selectedWindow
-    required property real backgroundAlpha
+    required property real previewHeight
+    required property real previewScale
     required property bool previewEnabled
+    required property real viewTop
+    required property real viewBottom
+    required property var toplevelsByAddress
+    required property string lastWindow
     required property string workspaceLabel
     required property string emptyLabel
     required property string untitledLabel
@@ -31,31 +35,20 @@ Rectangle {
     property int dropStackColumn: -1
     property int dropStackSlot: -1
 
-    readonly property int padding: Commons.Style.space(12)
-    readonly property int gap: Commons.Style.space(10)
+    readonly property int gap: Commons.Style.space(8)
 
-    height: Commons.Style.space(232)
+    height: label.implicitHeight + 2 * gap + previewHeight
     radius: Commons.Style.cornerRadius
-    color: Commons.Util.alpha(root.menuColors.background, root.backgroundAlpha)
-    border.color: root.dropHighlight || root.selectedColumn >= 0 ? Commons.Color.accent : root.menuColors.border
-    border.width: root.dropHighlight || root.selectedColumn >= 0 ? 2 : 1
-
-    Rectangle {
-        anchors.fill: parent
-        radius: root.radius
-        color: Commons.Util.alpha(Commons.Color.accent, 0.08)
-        visible: root.dropHighlight
-    }
+    color: root.dropHighlight ? Commons.Util.alpha(Commons.Color.accent, 0.08) : "transparent"
+    border.color: root.dropHighlight ? Commons.Color.accent : "transparent"
 
     function revealSelection(): void {
-        const column = columns.itemAt(root.selectedColumn);
+        const index = root.selectedColumn >= 0 ? root.selectedColumn : Model.selectionFor(root.row, root.lastWindow).column;
+        const column = columns.itemAt(index);
         if (!column)
             return;
-        const maximum = Math.max(0, strip.contentWidth - strip.width);
-        if (column.x < strip.contentX)
-            strip.contentX = Math.min(column.x, maximum);
-        else if (column.x + column.width > strip.contentX + strip.width)
-            strip.contentX = Math.max(0, Math.min(column.x + column.width - strip.width, maximum));
+        const center = windowRow.x + column.x + column.width / 2;
+        strip.contentX = Math.max(0, Math.min(center - strip.width / 2, strip.contentWidth - strip.width));
     }
 
     function columnRects() {
@@ -103,7 +96,6 @@ Rectangle {
                         title: data.title,
                         appId: data.appId,
                         appIcon: tile.appIcon,
-                        ratio: data.ratio,
                         floating: !!data.floating,
                         grouped: !!data.grouped,
                         width: tile.width,
@@ -200,7 +192,7 @@ Rectangle {
             if (prev && curr)
                 rawX = prev.x + prev.width + (curr.x - (prev.x + prev.width)) / 2 - barWidth / 2;
         }
-        return Math.max(strip.contentX, Math.min(rawX, strip.contentX + strip.width - barWidth));
+        return Math.max(strip.contentX, Math.min(windowRow.x + rawX, strip.contentX + strip.width - barWidth));
     }
 
     function stackBarY(colIndex: int, slot: int, barHeight: real): real {
@@ -220,15 +212,16 @@ Rectangle {
             if (prev && curr)
                 rawY = prev.y + prev.height + (curr.y - (prev.y + prev.height)) / 2 - barHeight / 2;
         }
-        return Math.max(0, Math.min(rawY, col.height - barHeight));
+        return col.y + Math.max(0, Math.min(rawY, col.height - barHeight));
     }
 
-    onSelectedColumnChanged: Qt.callLater(root.revealSelection)
+    onSelectedColumnChanged: if (selectedColumn >= 0) Qt.callLater(root.revealSelection)
     Component.onCompleted: Qt.callLater(root.revealSelection)
 
     Text {
         id: label
-        anchors { top: parent.top; left: parent.left; right: parent.right; margins: root.padding }
+        anchors { top: parent.top; horizontalCenter: parent.horizontalCenter }
+        width: Math.min(implicitWidth, parent.width)
         text: root.workspaceLabel
         textFormat: Text.PlainText
         elide: Text.ElideRight
@@ -238,22 +231,32 @@ Rectangle {
         font.bold: root.activeWorkspace || root.selectedColumn >= 0 || root.dropHighlight
     }
 
-    Text {
-        anchors.centerIn: parent
+    Rectangle {
+        anchors.centerIn: strip
+        width: Math.min(strip.width, root.previewHeight * 1.6)
+        height: root.previewHeight
         visible: root.row.columns.length === 0
-        text: root.dropHighlight && root.dropHereLabel ? root.dropHereLabel : root.emptyLabel
-        textFormat: Text.PlainText
-        color: root.dropHighlight ? Commons.Color.accent : root.menuColors.text
-        font.family: root.fonts.menuFamily
-        font.pixelSize: root.fonts.body
+        radius: root.radius
+        color: Commons.Util.alpha(root.menuColors.selectedBackground, 0.2)
+        border.color: root.dropHighlight || root.selectedColumn >= 0 ? Commons.Color.accent : root.menuColors.border
+
+        Text {
+            anchors.centerIn: parent
+            text: root.dropHighlight && root.dropHereLabel ? root.dropHereLabel : root.emptyLabel
+            textFormat: Text.PlainText
+            color: root.dropHighlight ? Commons.Color.accent : root.menuColors.text
+            font.family: root.fonts.menuFamily
+            font.pixelSize: root.fonts.body
+        }
     }
 
     Flickable {
         id: strip
-        anchors { top: label.bottom; bottom: parent.bottom; left: parent.left; right: parent.right }
-        anchors.margins: root.padding
+        anchors { top: label.bottom; left: parent.left; right: parent.right }
+        anchors.topMargin: root.gap
+        height: root.previewHeight
         clip: true
-        contentWidth: windowRow.implicitWidth
+        contentWidth: Math.max(width, windowRow.implicitWidth)
         contentHeight: height
         flickableDirection: Flickable.HorizontalFlick
         boundsBehavior: Flickable.StopAtBounds
@@ -263,6 +266,7 @@ Rectangle {
 
         Row {
             id: windowRow
+            x: Math.max(0, (strip.width - implicitWidth) / 2)
             height: strip.height
             spacing: root.gap
 
@@ -277,11 +281,13 @@ Rectangle {
                     readonly property int columnIndex: index
                     readonly property int tileCount: tiles.count
                     readonly property bool canPreview: root.previewEnabled
-                        && x + width > strip.contentX && x < strip.contentX + strip.width
-                    width: Math.max(1, Math.min(strip.width, Commons.Style.space(320),
-                                    Math.max(Commons.Style.space(116), strip.height * modelData.windows[0].ratio)))
-                    height: windowRow.height
-                    spacing: 4
+                        && windowRow.x + x + width > strip.contentX
+                        && windowRow.x + x < strip.contentX + strip.width
+                    readonly property var previewSize: Model.previewColumnSize(modelData.windows, root.previewScale,
+                        strip.width, strip.height, spacing)
+                    width: previewSize.width
+                    anchors.verticalCenter: windowRow.verticalCenter
+                    spacing: Commons.Style.space(4)
 
                     function tileItemAt(i: int): var {
                         return tiles.itemAt(i);
@@ -299,17 +305,17 @@ Rectangle {
                                 && root.selectedWindow === index
                             readonly property bool isDragSource: root.dragActive
                                 && modelData.address === root.dragSourceAddress
+                            readonly property real previewTop: strip.y + windowColumn.y + y
                             readonly property string appIcon: {
                                 const entry = DesktopEntries.byId(modelData.appId);
                                 return Quickshell.iconPath(entry?.icon || modelData.appId || "application-x-executable",
                                                            "application-x-executable");
                             }
 
-                            height: Math.max(1, (windowColumn.height
-                                - windowColumn.spacing * (windowColumn.modelData.windows.length - 1))
-                                / windowColumn.modelData.windows.length)
+                            height: windowColumn.previewSize.heights[index]
                             width: windowColumn.width
-                            color: root.menuColors.selectedBackground
+                            color: Qt.tint(Commons.Util.alpha(root.menuColors.background, 1),
+                                Commons.Util.alpha(root.menuColors.text, 0.08))
                             radius: Commons.Style.cornerRadius
                             clip: true
                             opacity: tile.isDragSource ? 0.35 : 1
@@ -320,12 +326,12 @@ Rectangle {
 
                             Item {
                                 id: imageArea
-                                anchors { top: parent.top; bottom: title.top; left: parent.left; right: parent.right }
+                                anchors.fill: parent
                                 clip: true
 
                                 Image {
                                     anchors.centerIn: parent
-                                    width: Math.min(parent.width, parent.height, Commons.Style.space(32))
+                                    width: Math.min(parent.width, parent.height, Commons.Style.space(48))
                                     height: width
                                     source: tile.appIcon
                                     fillMode: Image.PreserveAspectFit
@@ -334,28 +340,35 @@ Rectangle {
 
                                 ScreencopyView {
                                     id: preview
-                                    readonly property var toplevel: windowColumn.canPreview && imageArea.height > 0
-                                        ? Hyprland.toplevels.values.find(candidate =>
-                                            Model.addressKey(candidate.address) === tile.modelData.address)
-                                        : null
+                                    readonly property var toplevel: windowColumn.canPreview
+                                        && tile.previewTop + tile.height > root.viewTop && tile.previewTop < root.viewBottom
+                                        ? root.toplevelsByAddress.get(tile.modelData.address) : null
                                     anchors.centerIn: parent
                                     constraintSize: Qt.size(imageArea.width, imageArea.height)
                                     captureSource: toplevel?.wayland ?? null
+                                    live: true
                                     visible: hasContent
                                 }
                             }
 
-                            Text {
-                                id: title
+                            Rectangle {
                                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-                                anchors.margins: Commons.Style.space(6)
-                                text: tile.modelData.title || tile.modelData.appId || root.untitledLabel
-                                textFormat: Text.PlainText
-                                elide: Text.ElideRight
-                                visible: parent.height > font.pixelSize + Commons.Style.space(12)
-                                color: root.menuColors.selectedText
-                                font.family: root.fonts.menuFamily
-                                font.pixelSize: root.fonts.caption
+                                height: title.implicitHeight + 2 * Commons.Style.space(5)
+                                visible: parent.height >= height && (!preview.hasContent || hover.hovered)
+                                color: Commons.Util.alpha(root.menuColors.background, 0.9)
+
+                                Text {
+                                    id: title
+                                    anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
+                                    anchors.leftMargin: Commons.Style.space(8)
+                                    anchors.rightMargin: anchors.leftMargin
+                                    text: tile.modelData.title || tile.modelData.appId || root.untitledLabel
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideRight
+                                    color: root.menuColors.text
+                                    font.family: root.fonts.menuFamily
+                                    font.pixelSize: root.fonts.caption
+                                }
                             }
 
                             Rectangle {
@@ -383,7 +396,7 @@ Rectangle {
             radius: height / 2
             color: Commons.Color.accent
             visible: root.dropStackColumn >= 0 && root.dropStackSlot >= 0 && !!targetColumn
-            x: targetColumn ? targetColumn.x : 0
+            x: targetColumn ? windowRow.x + targetColumn.x : 0
             y: root.stackBarY(root.dropStackColumn, root.dropStackSlot, height)
         }
     }

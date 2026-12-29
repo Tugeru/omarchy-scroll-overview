@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls as Controls
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
@@ -25,6 +26,7 @@ Item {
     property var clients: []
     property var allWorkspaces: []
     property var workspaceLayouts: ({})
+    property var workspaceLastWindows: ({})
     property var monitorBlocks: ({})
     property bool horizontalScrolling: true
     property var rows: []
@@ -53,7 +55,6 @@ Item {
     property real dragPressY: 0
     property real dragGrabX: 0
     property real dragGrabY: 0
-    property var dragToplevel: null
     property var activeDropPlan: null
     property int dropRowIndex: -1
     property int dropWorkspaceId: 0
@@ -61,6 +62,15 @@ Item {
     property int dropStackColumn: -1
     property int dropStackSlot: -1
     property bool deferredCloseRefresh: false
+
+    readonly property var toplevelsByAddress: {
+        const index = new Map();
+        if (root.opened && root.previews) {
+            for (const toplevel of Hyprland.toplevels.values)
+                index.set(Model.addressKey(toplevel.address), toplevel);
+        }
+        return index;
+    }
 
     readonly property var workspaceDropTargets: root.dragActive
         ? Model.workspaceDropTargets(root.rows, root.monitorId, root.output?.name || "", root.originWorkspace,
@@ -105,6 +115,7 @@ Item {
         root.clients = [];
         root.allWorkspaces = [];
         root.workspaceLayouts = ({});
+        root.workspaceLastWindows = ({});
         root.horizontalScrolling = true;
         root.rows = [];
         root.readFailed = false;
@@ -177,6 +188,7 @@ Item {
         root.rows = Model.workspaceRows(root.clients, root.monitorId, root.originWorkspace, root.workspaceLayouts);
         const row = root.rows.findIndex(candidate => candidate.id === workspaceId);
         root.selectRow(Math.max(0, row), address);
+        Qt.callLater(root.revealSelectedWorkspace);
     }
 
     function clearDropState(): void {
@@ -191,7 +203,6 @@ Item {
     function cancelDrag(): void {
         root.pendingDrag = null;
         root.dragActive = false;
-        root.dragToplevel = null;
         root.clearDropState();
         if (root.deferredCloseRefresh && root.opened && !root.inFlightMove) {
             root.deferredCloseRefresh = false;
@@ -338,16 +349,36 @@ Item {
     function selectRow(row, address): void {
         if (!root.rows[row])
             return;
-        const selection = Model.selectionFor(root.rows[row], address);
+        const selection = Model.selectionFor(root.rows[row], address || root.workspaceLastWindows[root.rows[row].id]);
         root.select(row, selection.column, selection.window);
     }
 
     function select(row: int, column: int, window: int): void {
+        const changedWorkspace = row !== root.selectedRow;
         root.selectedRow = row;
         root.selectedColumn = column;
         root.selectedWindow = window;
-        if (workspaceList.count > row)
-            workspaceList.positionViewAtIndex(row, ListView.Contain);
+        if (changedWorkspace)
+            root.revealSelectedWorkspace();
+    }
+
+    function revealSelectedWorkspace(): void {
+        if (root.opened && workspaceList.count > root.selectedRow && workspaceList.height > 0) {
+            workspaceList.cancelFlick();
+            workspaceList.forceLayout();
+            workspaceList.positionViewAtIndex(root.selectedRow, ListView.Center);
+        }
+    }
+
+    function panWorkspaces(delta: real): bool {
+        const minY = workspaceList.originY;
+        const maxY = minY + Math.max(0, workspaceList.contentHeight - workspaceList.height);
+        const nextY = Math.max(minY, Math.min(maxY, workspaceList.contentY + delta));
+        if (Math.abs(nextY - workspaceList.contentY) < 0.5)
+            return false;
+        workspaceList.cancelFlick();
+        workspaceList.contentY = nextY;
+        return true;
     }
 
     function currentWindow() {
@@ -468,21 +499,14 @@ Item {
             const listPt = body.mapToItem(workspaceList, root.dragPointerX, root.dragPointerY);
             const zone = Commons.Style.space(48);
             const maxStep = Commons.Style.space(14);
-            const minY = workspaceList.originY;
-            const maxY = Math.max(minY, minY + workspaceList.contentHeight - workspaceList.height);
-            if (listPt.x >= 0 && listPt.x <= workspaceList.width && maxY > minY) {
+            if (listPt.x >= 0 && listPt.x <= workspaceList.width) {
                 let deltaY = 0;
                 if (listPt.y < zone)
                     deltaY = -Math.max(2, maxStep * (1 - Math.max(0, listPt.y) / zone));
                 else if (listPt.y > workspaceList.height - zone)
                     deltaY = Math.max(2, maxStep * (1 - Math.max(0, workspaceList.height - listPt.y) / zone));
-                if (deltaY !== 0) {
-                    const nextY = Math.max(minY, Math.min(workspaceList.contentY + deltaY, maxY));
-                    if (Math.abs(nextY - workspaceList.contentY) >= 0.5) {
-                        workspaceList.contentY = nextY;
-                        scrolled = true;
-                    }
-                }
+                if (deltaY !== 0)
+                    scrolled = root.panWorkspaces(deltaY);
             }
 
             const rowItem = root.rowItemAt(root.dragPointerX, root.dragPointerY);
@@ -566,6 +590,7 @@ Item {
             if (!root.opened || generation !== root.queryGeneration)
                 return;
             const layouts = {};
+            const lastWindows = {};
             let list = [];
             try {
                 if (code !== 0 || status !== 0)
@@ -575,14 +600,18 @@ Item {
                     throw new Error("Unexpected workspace list");
                 list = result;
                 for (const ws of result) {
-                    if (Number.isInteger(ws?.id) && typeof ws.tiledLayout === "string")
-                        layouts[ws.id] = ws.tiledLayout;
+                    if (Number.isInteger(ws?.id)) {
+                        if (typeof ws.tiledLayout === "string")
+                            layouts[ws.id] = ws.tiledLayout;
+                        lastWindows[ws.id] = Model.addressKey(ws.lastwindow);
+                    }
                 }
             } catch (_) {
                 // Keep empty layouts map so jumping still works while scrolling reorders fail closed.
             }
             root.allWorkspaces = list;
             root.workspaceLayouts = layouts;
+            root.workspaceLastWindows = lastWindows;
             root.workspacesLoaded = true;
             root.finishRefreshIfReady();
         }
@@ -672,7 +701,7 @@ Item {
         Item {
             id: body
             anchors.fill: parent
-            anchors.margins: Commons.Style.space(30)
+            anchors.margins: Commons.Style.space(16)
             focus: true
             scale: panel.contentRevealed ? 1 : 0.96
             Behavior on scale {
@@ -721,39 +750,44 @@ Item {
                 event.accepted = true;
             }
 
-            Text {
-                id: heading
-                text: strings.t("title")
-                textFormat: Text.PlainText
-                color: root.menuColors.text
-                font.family: root.fonts.menuFamily
-                font.pixelSize: root.fonts.title
-                font.bold: true
-            }
-
             ListView {
                 id: workspaceList
-                anchors { top: heading.bottom; bottom: controls.top; left: parent.left; right: parent.right }
-                anchors.topMargin: Commons.Style.space(16)
-                anchors.bottomMargin: Commons.Style.space(16)
+                readonly property real previewHeight: Math.max(1, height * 0.44)
+                readonly property real previewScale: previewHeight / Math.max(1, root.output?.height ?? height)
+                readonly property real endPadding: Math.max(0, (height - previewHeight) / 2
+                    - Commons.Style.space(8) - root.fonts.body / 2)
+
+                anchors { top: parent.top; bottom: controls.top; left: parent.left; right: parent.right }
+                anchors.bottomMargin: Commons.Style.space(8)
                 clip: true
-                spacing: Commons.Style.space(12)
+                spacing: Commons.Style.space(24)
                 cacheBuffer: 0
                 boundsBehavior: Flickable.StopAtBounds
+                onHeightChanged: Qt.callLater(root.revealSelectedWorkspace)
                 model: root.rows
+
+                Controls.ScrollBar.vertical: Controls.ScrollBar {
+                    policy: Controls.ScrollBar.AsNeeded
+                }
+
+                header: Item {
+                    width: workspaceList.width
+                    height: workspaceList.count > 0 ? workspaceList.endPadding : 0
+                }
 
                 footer: Item {
                     property alias dropBox: footerBox
 
                     width: workspaceList.width
-                    height: visible ? footerBox.y + footerBox.height : 0
-                    visible: footerBox.workspaceId > 0
+                    height: (workspaceList.count > 0 ? workspaceList.endPadding : 0)
+                        + (footerBox.visible ? footerBox.y + footerBox.height : 0)
 
                     WorkspaceDropBox {
                         id: footerBox
                         width: workspaceList.width
                         y: workspaceList.spacing
                         workspaceId: root.workspaceDropTargets?.footerId ?? 0
+                        visible: workspaceId > 0
                     }
                 }
 
@@ -784,9 +818,13 @@ Item {
                         activeWorkspace: row.id === root.originWorkspace?.id
                         selectedColumn: root.selectedRow === entry.index ? root.selectedColumn : -1
                         selectedWindow: root.selectedWindow
-                        backgroundAlpha: root.opacityStyle.workspaceAlpha
-                        previewEnabled: root.opened && root.previews && contentTop + height > workspaceList.contentY
-                            && contentTop < workspaceList.contentY + workspaceList.height
+                        previewHeight: workspaceList.previewHeight
+                        previewScale: workspaceList.previewScale
+                        previewEnabled: root.opened && root.previews && panel.contentRevealed
+                        viewTop: workspaceList.contentY - contentTop
+                        viewBottom: viewTop + workspaceList.height
+                        toplevelsByAddress: root.toplevelsByAddress
+                        lastWindow: root.workspaceLastWindows[row.id] || ""
                         workspaceLabel: strings.t("workspace").arg(row.id > 0 ? Commons.I18n.formatNumber(row.id) : row.name)
                         emptyLabel: strings.t("empty")
                         dropHereLabel: strings.t("dropHere")
@@ -820,6 +858,25 @@ Item {
                 acceptedButtons: Qt.LeftButton
                 preventStealing: true
 
+                onWheel: function (wheel): void {
+                    const hasSteps = wheel.angleDelta.x !== 0 || wheel.angleDelta.y !== 0;
+                    const wheelStep = Commons.Style.space(144) / 120;
+                    const useSteps = hasSteps && (wheel.phase === Qt.NoScrollPhase
+                        || (wheel.pixelDelta.x === 0 && wheel.pixelDelta.y === 0));
+                    const dx = useSteps ? wheel.angleDelta.x * wheelStep : wheel.pixelDelta.x;
+                    const dy = useSteps ? wheel.angleDelta.y * wheelStep : wheel.pixelDelta.y;
+                    const horizontal = (wheel.modifiers & Qt.ShiftModifier) || Math.abs(dx) > Math.abs(dy);
+                    if (horizontal) {
+                        const point = dragInput.mapToItem(body, wheel.x, wheel.y);
+                        root.rowItemAt(point.x, point.y)?.panBy(-(dx || dy));
+                    } else {
+                        root.panWorkspaces(-dy);
+                    }
+                    if (root.dragActive)
+                        root.updateDropTarget();
+                    wheel.accepted = true;
+                }
+
                 onPressed: function (mouse): void {
                     if (!root.opened || root.loading || root.readFailed || root.inFlightMove) {
                         mouse.accepted = false;
@@ -837,7 +894,6 @@ Item {
                     root.dragPointerX = bodyPt.x;
                     root.dragPointerY = bodyPt.y;
                     root.dragActive = false;
-                    root.dragToplevel = null;
                     root.clearDropState();
                     if (hit.kind === "tile") {
                         root.dragGrabX = root.ghostWidthFor(hit) / 2;
@@ -855,8 +911,6 @@ Item {
                     if (!root.dragActive) {
                         if (Math.hypot(bodyPt.x - root.dragPressX, bodyPt.y - root.dragPressY) < Commons.Style.space(6))
                             return;
-                        root.dragToplevel = Hyprland.toplevels.values.find(candidate =>
-                            Model.addressKey(candidate.address) === root.pendingDrag.address) ?? null;
                         root.dragActive = true;
                     }
                     root.updateDropTarget();
@@ -924,13 +978,11 @@ Item {
 
                     ScreencopyView {
                         id: ghostPreview
-                        readonly property var liveToplevel: root.dragActive && root.previews && root.dragToplevel
-                            && Hyprland.toplevels.values.includes(root.dragToplevel)
-                            ? root.dragToplevel
-                            : null
+                        readonly property var toplevel: root.dragActive
+                            ? root.toplevelsByAddress.get(root.pendingDrag?.address) : null
                         anchors.centerIn: parent
                         constraintSize: Qt.size(Math.max(1, ghostImageArea.width), Math.max(1, ghostImageArea.height))
-                        captureSource: liveToplevel ? (liveToplevel.wayland ?? null) : null
+                        captureSource: toplevel?.wayland ?? null
                         visible: hasContent
                     }
                 }
@@ -966,6 +1018,7 @@ Item {
                 color: root.menuColors.text
                 font.family: root.fonts.menuFamily
                 font.pixelSize: root.fonts.caption
+                horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
             }
         }

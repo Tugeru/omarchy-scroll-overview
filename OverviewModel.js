@@ -58,6 +58,8 @@ function workspaceRows(clients, monitorId, activeWorkspace, workspaceLayouts) {
 }
 
 function previewColumnSize(windows, scale, availableWidth, availableHeight, gap) {
+    if (!Array.isArray(windows) || windows.length === 0)
+        return { width: 1, heights: [] };
     const stackHeight = windows.reduce((height, window) => height + window.height, 0);
     const columnWidth = Math.max(...windows.map(window => window.width));
     const gapsHeight = gap * (windows.length - 1);

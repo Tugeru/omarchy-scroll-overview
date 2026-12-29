@@ -38,6 +38,8 @@ Item {
     property bool previews: true
     property string pendingFocus: ""
     property var opacityStyle: Model.appearanceForWindowOpacity("")
+    property bool opacityReady: false
+    property bool opacityQueried: false
     property bool clientsLoaded: false
     property bool workspacesLoaded: false
     property int queryGeneration: 0
@@ -119,6 +121,9 @@ Item {
         root.overlayKeyboardFocus = WlrKeyboardFocus.Exclusive;
         root.pendingMoveLaunch = null;
         root.deferredCloseRefresh = false;
+        // A reusable viewer keeps the style from its last query, so it can show at once.
+        // A fresh process waits for the query instead of flashing the default style.
+        root.opacityReady = root.opacityQueried;
         root.opened = true;
         monitorBlocksFile.reload();
         opacityQuery.running = true;
@@ -531,9 +536,21 @@ Item {
         command: ["omarchy-hyprland-window-transparency"]
         stdout: StdioCollector { id: opacityOutput }
         onExited: function (code, status): void {
-            if (root.opened)
+            if (root.opened) {
                 root.opacityStyle = Model.appearanceForWindowOpacity(code === 0 && status === 0 ? opacityOutput.text : "");
+                root.opacityQueried = true;
+                root.opacityReady = true;
+            }
         }
+    }
+
+    // If the transparency command never starts or exits, show the overview with
+    // the default style rather than leaving it hidden.
+    Timer {
+        id: opacityReadyTimer
+        interval: 2000
+        running: root.opened && !root.opacityReady
+        onTriggered: root.opacityReady = true
     }
 
     Process {
@@ -667,7 +684,7 @@ Item {
 
     Omarchy.OverlayWindow {
         id: panel
-        shown: root.opened
+        shown: root.opened && root.opacityReady
         shownKeyboardFocus: root.overlayKeyboardFocus
         screen: root.output
         WlrLayershell.namespace: root.pluginId
@@ -760,6 +777,10 @@ Item {
                 model: root.rows
 
                 Controls.ScrollBar.vertical: Controls.ScrollBar {
+                    id: workspaceScrollBar
+                    // Stay above dragInput (z: 5) so the thumb can be dragged
+                    // even where a window tile reaches the right edge.
+                    z: 10
                     policy: Controls.ScrollBar.AsNeeded
                 }
 
@@ -872,6 +893,13 @@ Item {
 
                 onPressed: function (mouse): void {
                     if (!root.opened || root.loading || root.readFailed || root.inFlightMove) {
+                        mouse.accepted = false;
+                        return;
+                    }
+                    // The scrollbar sits above this area, but never start a tile
+                    // drag from its track if it still reaches this handler.
+                    if (workspaceScrollBar.width > 0 && workspaceScrollBar.size < 1
+                        && mouse.x >= workspaceList.width - workspaceScrollBar.width) {
                         mouse.accepted = false;
                         return;
                     }

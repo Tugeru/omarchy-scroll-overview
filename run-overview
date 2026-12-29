@@ -7,8 +7,13 @@ shell_dir=${OMARCHY_PATH:-/usr/share/omarchy}/shell
 case "${1:-}" in
     ""|--toggle) payload='{}' ;;
     --icons) payload='{"previews":false}' ;;
-    --payload) payload=${2:-'{}'} ;;
-    *) printf 'Usage: %s [--icons | --toggle]\n' "$0" >&2; exit 2 ;;
+    --payload)
+        if [[ $# -lt 2 ]]; then
+            printf 'Usage: %s [--icons | --toggle | --payload JSON]\n' "$0" >&2; exit 2
+        fi
+        payload=$2
+        ;;
+    *) printf 'Usage: %s [--icons | --toggle | --payload JSON]\n' "$0" >&2; exit 2 ;;
 esac
 
 reusable=0
@@ -20,6 +25,10 @@ if [[ ! -d "$shell_dir/Commons" || -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" || -z "
     printf 'Run this from a terminal in an Omarchy Hyprland session.\n' >&2
     exit 1
 fi
+
+# Resolve to an absolute path: the module symlinks below live in the runtime
+# directory, so a relative OMARCHY_PATH would resolve against the wrong folder.
+shell_dir=$(cd -- "$shell_dir" && pwd -P)
 
 umask 077
 read -r runner_id _ < <(printf '%s\n' "$checkout" "$shell_dir" "${WAYLAND_DISPLAY:-}" "$reusable" | sha256sum)

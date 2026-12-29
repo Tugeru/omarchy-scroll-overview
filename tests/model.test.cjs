@@ -86,6 +86,7 @@ test("scales preview columns using window sizes and preserves uneven stacks", ()
     assert.deepEqual(plain(previewColumnSize(wide.windows, 0.5, 1920, 540, 4)), {
         width: 960, heights: [540]
     });
+    assert.deepEqual(plain(previewColumnSize([], 0.5, 1920, 540, 4)), { width: 1, heights: [] });
 });
 
 test("keeps an empty active row plus populated regular workspaces on its monitor", () => {
